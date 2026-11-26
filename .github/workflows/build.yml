@@ -32,7 +32,7 @@ jobs:
       - name: Package
         run: |
           NAME="Snapping-${GITHUB_REF_NAME:-dev}"
-          ditto -c -k --keepParent .build/Snapping.app "${NAME}.zip"
+          ditto -c -k --keepParent .build/ci/Snapping.app "${NAME}.zip"
           echo "ARTIFACT=${NAME}" >> "$GITHUB_ENV"
 
       - name: Upload artifact

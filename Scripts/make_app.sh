@@ -5,7 +5,12 @@ cd "$(dirname "$0")/.."
 
 swift build -c release
 
-APP=.build/Snapping.app
+APP="${APP_PATH:-.build/Snapping.app}"
+# Unsigned builds go to a separate directory so they can never clobber the
+# locally signed bundle (whose Accessibility grant is tied to its signature).
+if [[ "${SKIP_SIGN:-0}" == "1" && -z "${APP_PATH:-}" ]]; then
+    APP=".build/ci/Snapping.app"
+fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 

@@ -80,8 +80,9 @@ open .build/Snapping.app
 ```
 
 Pushing a `v*` tag (or running the **Build** workflow manually) produces an
-unsigned `.app` zip as a GitHub Actions artifact (`SKIP_SIGN=1` in the build
-script skips codesigning).
+unsigned `.app` zip as a GitHub Actions artifact. `SKIP_SIGN=1` skips
+codesigning and writes to `.build/ci/`, so an unsigned build can never replace
+the locally signed bundle (the Accessibility grant is tied to its signature).
 
 On first launch, grant the accessibility permission ("Device Control and Data
 Access" on recent macOS). The build script signs with a local development
