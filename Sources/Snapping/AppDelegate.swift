@@ -80,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addToggle(menu, title: "Restore Size When Dragging Away", action: #selector(toggleRestore), state: settings.restoreOnUnsnap)
         addToggle(menu, title: "Show Zone Map While Dragging", action: #selector(toggleZoneMap), state: settings.showZoneMap)
 
+        let snapAll = NSMenuItem(title: "Snap All Windows to Nearest Zone", action: #selector(snapAllWindows), keyEquivalent: "")
+        snapAll.target = self
+        menu.addItem(snapAll)
+
         let gapItem = NSMenuItem(title: "Gap", action: nil, keyEquivalent: "")
         let gapMenu = NSMenu()
         for g in [0.0, 4.0, 8.0, 12.0, 16.0, 24.0] {
@@ -132,6 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func toggleTopFill() { settings.topFillEnabled.toggle() }
     @objc private func toggleRestore() { settings.restoreOnUnsnap.toggle() }
     @objc private func toggleZoneMap() { settings.showZoneMap.toggle() }
+
+    @objc private func snapAllWindows() {
+        processor.snapAllWindows()
+    }
 
     @objc private func pickGap(_ sender: NSMenuItem) {
         if let g = sender.representedObject as? Double { settings.gap = g }

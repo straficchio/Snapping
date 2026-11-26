@@ -477,6 +477,69 @@ final class DragProcessor {
         Haptics.levelChange()
     }
 
+    /// Assign every open window to the closest free landing zone on its screen
+    /// (best-matching windows pick first). Windows with no zone left stay free.
+    func snapAllWindows() {
+        layout.prune(liveIDs: windows.onScreenWindowIDs())
+
+        struct Job {
+            let info: WindowInfo
+            let ax: AXUIElement
+            let screenID: CGDirectDisplayID
+            let zones: [CGRect]
+            let quality: CGFloat
+        }
+
+        var jobs: [Job] = []
+        for info in windows.allWindows() {
+            guard info.frame.width > 80, info.frame.height > 60,
+                  let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
+                  let screen = Geometry.screen(containing: CGPoint(x: info.frame.midX, y: info.frame.midY))
+            else { continue }
+            let sid = Geometry.screenNumber(of: screen)
+            let visible = Geometry.toCG(screen.visibleFrame)
+            let work = visible.insetBy(dx: settings.gap, dy: settings.gap)
+            guard work.width > 0, work.height > 0 else { continue }
+            let zones = Zones.gridZones(work: work, gap: settings.gap)
+            guard let quality = zones.map({ overlapQuality($0, info.frame) }).max() else { continue }
+            jobs.append(Job(info: info, ax: ax, screenID: sid, zones: zones, quality: quality))
+        }
+
+        // Best matches pick first, so a good fit is not taken by a poor one.
+        jobs.sort { $0.quality > $1.quality }
+
+        var claimed: [CGDirectDisplayID: [CGRect]] = [:]
+        var snapped = 0
+        for job in jobs {
+            let taken = claimed[job.screenID] ?? []
+            let available = job.zones.filter { zone in
+                !taken.contains { $0.intersects(zone.insetBy(dx: 0.5, dy: 0.5)) }
+            }
+            guard let frame = available.max(by: {
+                overlapQuality($0, job.info.frame) < overlapQuality($1, job.info.frame)
+            }) else { continue }   // no space left → leave the window free
+
+            windows.setFrame(job.ax, to: frame)
+            claimed[job.screenID, default: []].append(frame)
+            let original = layout.entries[job.info.windowID]?.originalFrame ?? job.info.frame
+            layout.register(SnapEntry(pid: job.info.pid, windowID: job.info.windowID,
+                                      frame: frame, originalFrame: original,
+                                      screenID: job.screenID))
+            snapped += 1
+        }
+
+        Haptics.levelChange()
+        snapLog("snap all: snapped \(snapped) of \(jobs.count) window(s)")
+    }
+
+    /// Shape similarity between a zone and a window (intersection over union).
+    private func overlapQuality(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        let interArea = inter.isNull ? 0 : inter.width * inter.height
+        let union = a.width * a.height + b.width * b.height - interArea
+        return union > 0 ? interArea / union : 0
+    }
+
     // MARK: Resize helpers
 
     /// Edges whose hot zone contains the point: at most one horizontal and one

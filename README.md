@@ -58,6 +58,10 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
   with "Restore Size When Dragging Away" enabled it returns to its pre-snap
   frame anchored under the cursor.
 
+- **Snap all**: menu item — every open window on the current Space is moved to
+  the closest free landing zone on its screen (best-matching windows choose
+  first). Windows with no zone left stay free.
+
 Edge/body resize interactions use an active event tap so the native
 resize/zoom is suppressed while we drive frames; ordinary moves stay native.
 
