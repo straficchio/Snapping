@@ -79,6 +79,10 @@ resize/zoom is suppressed while we drive frames; ordinary moves stay native.
 open .build/Snapping.app
 ```
 
+Pushing a `v*` tag (or running the **Build** workflow manually) produces an
+unsigned `.app` zip as a GitHub Actions artifact (`SKIP_SIGN=1` in the build
+script skips codesigning).
+
 On first launch, grant the accessibility permission ("Device Control and Data
 Access" on recent macOS). The build script signs with a local development
 certificate (`Scripts/dev-cert/`, created once) so the permission survives
