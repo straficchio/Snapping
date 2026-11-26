@@ -263,7 +263,6 @@ enum Zones {
         // drag history. Horizontal: distance from the nearer side edge picks
         // the width (0–24% → 1/3, 24–36% → 1/2, 36–50% → 2/3), mirrored.
         // Vertical: top 35% → top half, bottom 35% → bottom half, else full.
-        guard settings.sideTileEnabled else { return nil }
         let g = settings.gap
         let work = visible.insetBy(dx: g, dy: g)
         guard work.width > 0, work.height > 0 else { return nil }

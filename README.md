@@ -77,9 +77,9 @@ Access" on recent macOS). The build script signs with a local development
 certificate (`Scripts/dev-cert/`, created once) so the permission survives
 rebuilds; without it the signature is ad-hoc and the grant resets per build.
 
-Menu settings: drag modifier, side-tile / restore / zone-map toggles, gap,
-edge trigger width, snap-all, launch at login. Fill-screen at the menu bar is
-always enabled.
+Menu settings: drag modifier, restore / zone-map toggles, gap, edge trigger
+width, snap-all, launch at login. Fill-screen at the menu bar and snapping to
+screen sides are always enabled.
 
 ## Layout
 

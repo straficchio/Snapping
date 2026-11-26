@@ -47,7 +47,6 @@ final class Settings {
 
     private enum Key {
         static let modifier = "dragModifier"
-        static let sideTile = "dragWindowsToScreenSideToTile"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
         static let edgeThreshold = "edgeThreshold"
@@ -57,7 +56,6 @@ final class Settings {
     init() {
         defaults.register(defaults: [
             Key.modifier: DragModifier.controlOption.rawValue,
-            Key.sideTile: true,
             Key.restore: true,
             Key.gap: 8.0,
             Key.edgeThreshold: 12.0,
@@ -68,11 +66,6 @@ final class Settings {
     var modifier: DragModifier {
         get { DragModifier(rawValue: defaults.string(forKey: Key.modifier) ?? "") ?? .controlOption }
         set { defaults.set(newValue.rawValue, forKey: Key.modifier) }
-    }
-
-    var sideTileEnabled: Bool {
-        get { defaults.bool(forKey: Key.sideTile) }
-        set { defaults.set(newValue, forKey: Key.sideTile) }
     }
 
     var restoreOnUnsnap: Bool {
