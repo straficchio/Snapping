@@ -159,14 +159,17 @@ final class SettingsWindow {
         window.title = "Snapping Settings"
         window.isReleasedWhenClosed = false
 
-        // Version, right-aligned and gray, in the title bar.
+        // Version, right-aligned and gray, in the title bar (nudged 2 pt down
+        // and 2 pt left from the accessory's default placement).
+        let versionHolder = NSView(frame: NSRect(x: 0, y: 0, width: 56, height: 16))
         let versionLabel = NSTextField(labelWithString: "v\(AppInfo.version)")
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.alignment = .right
-        versionLabel.frame = NSRect(x: 0, y: 0, width: 56, height: 16)
+        versionLabel.frame = NSRect(x: 0, y: -2, width: 54, height: 16)
+        versionHolder.addSubview(versionLabel)
         let versionAccessory = NSTitlebarAccessoryViewController()
-        versionAccessory.view = versionLabel
+        versionAccessory.view = versionHolder
         versionAccessory.layoutAttribute = .trailing
         window.addTitlebarAccessoryViewController(versionAccessory)
 
