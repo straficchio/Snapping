@@ -125,3 +125,7 @@ menu-bar symbol is unchanged.
 
 - Per-display gap overrides
 - Window layout management across Spaces
+
+## License
+
+Released under the [MIT License](LICENSE).
