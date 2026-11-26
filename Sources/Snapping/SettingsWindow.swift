@@ -19,6 +19,25 @@ final class SettingsWindow {
         window.makeKeyAndOrderFront(nil)
     }
 
+    /// Renders the settings window's content to a PNG (used for UI checks).
+    func snapshot(to path: String) {
+        guard let window, let view = window.contentView,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let size = view.bounds.size
+        let image = NSImage(size: size)
+        image.lockFocus()
+        NSColor.windowBackgroundColor.setFill()
+        NSRect(origin: .zero, size: size).fill()
+        rep.draw(in: NSRect(origin: .zero, size: size))
+        image.unlockFocus()
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff),
+              let png = bitmap.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: path))
+        snapLog("settings snapshot written to \(path)")
+    }
+
     // MARK: Window
 
     private func center(_ window: NSWindow) {
@@ -125,8 +144,12 @@ final class SettingsWindow {
                tooltip: "Global shortcut that centers (or un-centers) the focused window.",
                control: bring)
 
-        if grid.numberOfColumns > 0 {
+        if grid.numberOfColumns > 1 {
             grid.column(at: 0).xPlacement = .trailing
+            // Let every control (including the shortcut buttons) fill the
+            // control column, so their right edges line up with the widest
+            // control (the drag-modifier popup).
+            grid.column(at: 1).xPlacement = .fill
         }
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),                              styleMask: [.titled, .closable],
@@ -143,8 +166,10 @@ final class SettingsWindow {
                 grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             ])
         }
+        // Size the window exactly to the grid plus equal 20 pt margins, so the
+        // right-hand gap matches the left-hand gap.
         let fitting = grid.fittingSize
-        window.setContentSize(NSSize(width: max(520, fitting.width + 40),
+        window.setContentSize(NSSize(width: fitting.width + 40,
                                      height: fitting.height + 40))
         return window
     }

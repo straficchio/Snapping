@@ -48,6 +48,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.async { [weak self] in self?.openSettings() }
+            if let index = CommandLine.arguments.firstIndex(of: "--snapshot"),
+               index + 1 < CommandLine.arguments.count {
+                let path = CommandLine.arguments[index + 1]
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    self?.settingsWindow.snapshot(to: path)
+                }
+            }
         }
         if CommandLine.arguments.contains("--snap-all") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
