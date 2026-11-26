@@ -16,7 +16,10 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
 - **Void zone**: beside a tiled window that doesn't span the full width (or
   height), an extra target fills the uncovered space exactly — otherwise a tile
   wider than half would leave no landing zone for the remainder. It is offered
-  full height and split vertically into top/bottom halves.
+  full height and split vertically into top/bottom halves. Fixed-grid targets
+  that still fit beside the tile are preserved, so ⅓ and quarter targets remain
+  available inside the void; the void takes over only where a grid target would
+  land on the tile.
 - **Selection** is a pure function of the cursor position: distance from a side
   edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
   cursor in the top/bottom 35% picks top/bottom half, middle gives full height.

@@ -23,14 +23,18 @@ struct SnapCandidate: Equatable {
 
 /// Zone rules:
 ///
-/// - A grid of 18 targets: widths {1/3, 1/2, 2/3} × {left, right} ×
+/// - A fixed grid of 18 targets: widths {1/3, 1/2, 2/3} × {left, right} ×
 ///   {top half, bottom half, full height}.
 /// - Menu bar / top 50 pt → fill screen.
 /// - Hovering an already-tiled window's region → split it (quarters etc.).
+/// - Void zone: where the fixed grid cannot be used because its zone would land
+///   on an occupied tile, an ad-hoc zone fills the uncovered space exactly
+///   (offered full height and split top/bottom). Grid options that do fit are
+///   preserved, so thirds/quarters stay available inside a void.
 ///
 /// Gap model: the work area is inset by the full gap at screen edges; at every
-/// internal grid line each window leaves *half* the gap, so two neighbors end
-/// up separated by exactly one gap.
+/// internal seam each window leaves half the gap, so two neighbors end up
+/// separated by exactly one gap.
 ///
 /// Selection is a pure function of the cursor position (same point → same
 /// zone, no drag history): horizontal bands pick side+width, vertical bands
@@ -110,14 +114,24 @@ enum Zones {
             return SnapCandidate(kind: kind, frame: f, neighborID: entry.windowID, neighborFrame: nil)
         }
 
-        // 2b. A computed ad-hoc zone that fills the void left uncovered beside
-        //     a tiled window (e.g. a tile wider than half leaves a narrow strip).
+        // 2b. The grid, unless its zone would land on an occupied tile.
+        let gridCand = gridCandidate(at: mouse, visible: visible, settings: settings)
+        if let gridCand, !overlapsTiled(gridCand.frame, screenID: screenID, layout: layout) {
+            return gridCand
+        }
+
+        // 2c. Ad-hoc void zone: exactly fills the uncovered space beside a
+        //     tiled window when the fixed grid cannot be used there.
         if let gapZone = voidCandidate(at: mouse, screenID: screenID, layout: layout, visible: visible, settings: settings) {
             return gapZone
         }
+        return gridCand
+    }
 
-        // 3. The 18-zone grid, selected purely by cursor position.
-        return gridCandidate(at: mouse, visible: visible, settings: settings)
+    private static func overlapsTiled(_ frame: CGRect, screenID: CGDirectDisplayID,
+                                      layout: SnapLayout) -> Bool {
+        let probe = frame.insetBy(dx: 1, dy: 1)
+        return layout.entries(on: screenID).contains { $0.frame.intersects(probe) }
     }
 
     /// Fill-screen + grid only (no tiled-window interactions) — used while
@@ -193,25 +207,26 @@ enum Zones {
         let minW = max(settings.minWindowWidth, work.width * 0.08)
         let minH = max(settings.minWindowHeight, work.height * 0.08)
 
-        // Candidate edges: work bounds plus every window edge, expanded by a
-        // half gap so the void keeps the standard seam spacing.
+        // Candidate edges: work bounds plus every window edge, offset by a full
+        // gap — committed tile frames already carry their half-gap, so the void
+        // must leave the other half to make a complete gap between windows.
         var xs: Set<CGFloat> = [work.minX, work.maxX]
         var ys: Set<CGFloat> = [work.minY, work.maxY]
         for e in windows {
-            xs.insert(e.frame.minX - g / 2); xs.insert(e.frame.maxX + g / 2)
-            ys.insert(e.frame.minY - g / 2); ys.insert(e.frame.maxY + g / 2)
+            xs.insert(e.frame.minX - g); xs.insert(e.frame.maxX + g)
+            ys.insert(e.frame.minY - g); ys.insert(e.frame.maxY + g)
         }
         let xEdges = xs.filter { $0 >= work.minX - 0.5 && $0 <= work.maxX + 0.5 }.sorted()
         let yEdges = ys.filter { $0 >= work.minY - 0.5 && $0 <= work.maxY + 0.5 }.sorted()
 
         func overlapped(_ r: CGRect) -> Bool {
-            windows.contains { $0.frame.intersects(r.insetBy(dx: -g / 2 + 0.5, dy: -g / 2 + 0.5)) }
+            windows.contains { $0.frame.intersects(r) }
         }
         func touchesWindow(_ r: CGRect) -> Bool {
             windows.contains { e in
                 let f = e.frame
-                let horizontal = abs(r.maxX - (f.minX - g / 2)) <= 2 || abs(r.minX - (f.maxX + g / 2)) <= 2
-                let vertical = abs(r.maxY - (f.minY - g / 2)) <= 2 || abs(r.minY - (f.maxY + g / 2)) <= 2
+                let horizontal = abs(r.maxX - (f.minX - g)) <= 2 || abs(r.minX - (f.maxX + g)) <= 2
+                let vertical = abs(r.maxY - (f.minY - g)) <= 2 || abs(r.minY - (f.maxY + g)) <= 2
                 let spans = (r.minY < f.maxY && r.maxY > f.minY) || (r.minX < f.maxX && r.maxX > f.minX)
                 return spans && (horizontal || vertical)
             }
