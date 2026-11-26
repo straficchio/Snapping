@@ -51,6 +51,7 @@ final class Settings {
         static let edgeThreshold = "edgeThreshold"
         static let showZoneMap = "showZoneMap"
         static let enabled = "snappingEnabled"
+        static let snapEdge = "snapEdgeToZones"
     }
 
     init() {
@@ -61,6 +62,7 @@ final class Settings {
             Key.edgeThreshold: 12.0,
             Key.showZoneMap: true,
             Key.enabled: true,
+            Key.snapEdge: false,
         ])
     }
 
@@ -84,6 +86,14 @@ final class Settings {
     var showZoneMap: Bool {
         get { defaults.bool(forKey: Key.showZoneMap) }
         set { defaults.set(newValue, forKey: Key.showZoneMap) }
+    }
+
+    /// While resizing an unsnapped (free) window, snap its dragged edge to the
+    /// nearest landing-zone edge. Off by default: free windows keep the app's
+    /// native edge resize.
+    var snapEdgeToZones: Bool {
+        get { defaults.bool(forKey: Key.snapEdge) }
+        set { defaults.set(newValue, forKey: Key.snapEdge) }
     }
 
     /// Outer margin and inner gap between tiled windows, in points.

@@ -24,10 +24,38 @@ final class WindowSystem {
 
     // MARK: Discovery
 
-    /// Front-to-back list of normal on-screen windows (current Space only).
+    /// System UI helpers that own ordinary-looking layer-0 windows but must
+    /// never be snapped or resized (e.g. the cursor window that appears at the
+    /// pointer, which otherwise hijacks seam presses).
+    private static let excludedOwners: Set<String> = [
+        "CursorUIViewService", "Window Server", "Dock", "Control Center",
+        "Notification Center", "Spotlight", "SystemUIServer", "TextInputMenuAgent",
+        "universalAccessAuthWarn", "Screenshot", "Wallpaper", "loginwindow",
+        "UserNotificationCenter", "CoreServicesUIAgent", "WindowManager",
+        "Snapping",
+    ]
+
+    private func isSnappableWindow(pid: pid_t, owner: String) -> Bool {
+        guard pid != ownPID else { return false }
+        guard !Self.excludedOwners.contains(owner) else { return false }
+        if let app = NSRunningApplication(processIdentifier: pid),
+           app.activationPolicy == .prohibited {
+            return false
+        }
+        return true
+    }
+
+    /// Front-to-back list of normal on-screen windows (current Space only),
+    /// excluding system helpers (see `excludedOwners`).
     private func onScreenWindows() -> [[String: Any]] {
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        return (CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]]) ?? []
+        let raw = (CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]]) ?? []
+        return raw.filter { info in
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let owner = info[kCGWindowOwnerName as String] as? String
+            else { return false }
+            return isSnappableWindow(pid: pid, owner: owner)
+        }
     }
 
     /// Topmost normal window under the point — the window a drag starting here

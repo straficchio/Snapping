@@ -69,6 +69,13 @@ final class SettingsWindow {
                tooltip: "Outline every landing zone on screen while dragging.",
                control: zoneMap)
 
+        // Free-edge snapping
+        let snapEdge = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSnapEdge(_:)))
+        snapEdge.state = settings.snapEdgeToZones ? .on : .off
+        addRow(grid, "Snap Free Window Edges to Zones",
+               tooltip: "While resizing an unsnapped window, make its edge jump to the nearest landing zone. Off leaves the app's native resize.",
+               control: snapEdge)
+
         // Gap
         let gap = NSPopUpButton()
         for g in [0.0, 4.0, 8.0, 12.0, 16.0, 24.0] {
@@ -186,6 +193,10 @@ final class SettingsWindow {
 
     @objc private func toggleZoneMap(_ sender: NSButton) {
         settings.showZoneMap = sender.state == .on
+    }
+
+    @objc private func toggleSnapEdge(_ sender: NSButton) {
+        settings.snapEdgeToZones = sender.state == .on
     }
 
     @objc private func pickGap(_ sender: NSPopUpButton) {

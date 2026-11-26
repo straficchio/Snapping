@@ -95,9 +95,10 @@ The menu bar item contains:
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
-restore size when dragging away, show zone map while dragging, gap, edge trigger
-width, and the two global shortcuts (click a shortcut button, then press the new
-combination; Esc cancels, Delete clears).
+restore size when dragging away, show zone map while dragging, snap free window
+edges to zones (default off — free windows keep the app's native edge resize),
+gap, edge trigger width, and the two global shortcuts (click a shortcut button,
+then press the new combination; Esc cancels, Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
 

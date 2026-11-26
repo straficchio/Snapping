@@ -26,6 +26,7 @@ final class DragProcessor {
     private enum Mode {
         case idle
         case body
+        case passthrough
         case constrainedResize(edges: [Edge], startFrames: [CGWindowID: CGRect],
                                neighborsByEdge: [Edge: [CGWindowID]],
                                startMouse: CGPoint, work: CGRect)
@@ -193,6 +194,7 @@ final class DragProcessor {
                     return true
                 }
                 lastEdgeClick = (now, location, target.windowID, nearest)
+                snapLog("edge press #\(target.windowID) inLayout=\(layout.entries[target.windowID] != nil) entries=\(layout.entries.count)")
 
                 if let entry = layout.entries[target.windowID] {
                     if entry.placement == .tiled {
@@ -217,6 +219,13 @@ final class DragProcessor {
                         snapLog("centerResize \(edges)")
                     }
                 } else {
+                    // Free window edge. Only take over when the optional
+                    // snap-edge-to-zones behaviour is enabled; otherwise let
+                    // the app's native resize happen.
+                    guard settings.snapEdgeToZones else {
+                        mode = .passthrough
+                        return false
+                    }
                     mode = .zoneEdgeResize(edges: edges, startFrame: live)
                     snapLog("zoneEdgeResize \(edges)")
                 }
@@ -335,7 +344,7 @@ final class DragProcessor {
             }
             return false
 
-        case .idle:
+        case .idle, .passthrough:
             return false
         }
     }
@@ -358,7 +367,7 @@ final class DragProcessor {
                 clearCandidate()
                 zoneMap.hide()
             }
-        case .idle:
+        case .idle, .passthrough:
             break
         }
     }
@@ -371,7 +380,7 @@ final class DragProcessor {
             Haptics.levelChange()
             resetDrag()
             return true
-        case .idle:
+        case .idle, .passthrough:
             resetDrag()
             return false
         case .body:
@@ -576,6 +585,7 @@ final class DragProcessor {
             layout.register(SnapEntry(pid: job.info.pid, windowID: job.info.windowID,
                                       frame: frame, originalFrame: original,
                                       screenID: job.screenID))
+            snapLog("snap all: registered #\(job.info.windowID) at \(frame)")
             snapped += 1
         }
 
@@ -621,7 +631,7 @@ final class DragProcessor {
     private func nearestResizeTarget(at p: CGPoint) -> (WindowInfo, [Edge])? {
         let band = settings.edgeBand + max(settings.gap, 6)
         var best: (WindowInfo, [Edge], CGFloat)?
-        for info in windows.allWindows() {
+        for info in windows.allWindows() where info.frame.width >= 100 && info.frame.height >= 60 {
             let edges = edgeHits(in: info.frame, at: p, band: band)
             guard !edges.isEmpty else { continue }
             let d = edges.map { edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude

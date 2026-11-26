@@ -49,6 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.async { [weak self] in self?.openSettings() }
         }
+        if CommandLine.arguments.contains("--snap-all") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.processor.snapAllWindows()
+            }
+        }
 
         // If permission is granted while we're running, (re)start the tap.
         var wasTrusted = AXIsProcessTrusted()
