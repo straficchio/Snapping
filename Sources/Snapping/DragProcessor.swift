@@ -522,8 +522,9 @@ final class DragProcessor {
             let info: WindowInfo
             let ax: AXUIElement
             let screenID: CGDirectDisplayID
-            let zones: [CGRect]
-            let quality: CGFloat
+            let work: CGRect
+            var zones: [CGRect]
+            var quality: CGFloat
         }
 
         var jobs: [Job] = []
@@ -538,7 +539,21 @@ final class DragProcessor {
             guard work.width > 0, work.height > 0 else { continue }
             let zones = Zones.gridZones(work: work, gap: settings.gap)
             guard let quality = zones.map({ overlapQuality($0, info.frame) }).max() else { continue }
-            jobs.append(Job(info: info, ax: ax, screenID: sid, zones: zones, quality: quality))
+            jobs.append(Job(info: info, ax: ax, screenID: sid, work: work, zones: zones, quality: quality))
+        }
+
+        // A lone window on a screen may also take the whole screen — but only
+        // if it is already larger than the biggest grid zone (the 2/3 one),
+        // so "snap all" on a normal-sized window still tiles it.
+        let perScreen = Dictionary(grouping: jobs, by: { $0.screenID })
+        for index in jobs.indices {
+            let job = jobs[index]
+            guard perScreen[job.screenID]?.count == 1 else { continue }
+            let twoThirdsWidth = job.work.width * (2.0 / 3.0) - settings.gap / 2
+            let twoThirdsArea = twoThirdsWidth * job.work.height
+            guard job.info.frame.width * job.info.frame.height > twoThirdsArea else { continue }
+            jobs[index].zones.append(job.work)
+            jobs[index].quality = jobs[index].zones.map { overlapQuality($0, job.info.frame) }.max() ?? jobs[index].quality
         }
 
         // Best matches pick first, so a good fit is not taken by a poor one.

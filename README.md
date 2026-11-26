@@ -60,7 +60,9 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
 
 - **Snap all**: menu item / global shortcut — every open window on the current
   Space is moved to the closest free landing zone on its screen (best-matching
-  windows choose first). Windows with no zone left stay free.
+  windows choose first). Windows with no zone left stay free. A lone window on a
+  screen may also take the whole screen, but only when it is already larger than
+  the biggest grid zone (the 2/3 one).
 - **Bring to Center**: menu item / global shortcut — centers the focused window
   exactly like a modifier-double-click on its title bar (and un-centers it if it
   is already centered).
