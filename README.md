@@ -16,10 +16,11 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
 - **Void zone**: beside a tiled window that doesn't span the full width (or
   height), an extra target fills the uncovered space exactly — otherwise a tile
   wider than half would leave no landing zone for the remainder. It is offered
-  full height and split vertically into top/bottom halves. Fixed-grid targets
-  that still fit beside the tile are preserved, so ⅓ and quarter targets remain
-  available inside the void; the void takes over only where a grid target would
-  land on the tile.
+  full height and split vertically into top/bottom halves, and only along a
+  window's seam and within that window's extent (no accidental full-width
+  bands). Fixed-grid targets that still fit beside the tile are preserved, so ⅓
+  and quarter targets remain available inside the void; the void takes over only
+  where a grid target would land on the tile.
 - **Selection** is a pure function of the cursor position: distance from a side
   edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
   cursor in the top/bottom 35% picks top/bottom half, middle gives full height.
@@ -36,14 +37,18 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
   the grid line(s) move and every window touching them resizes live, respecting
   minimum sizes. Presses in the gap seam work too. Releasing the modifier
   mid-drag reverts.
+- **Edge snap**: modifier-double-click a shared edge — it jumps to the nearest
+  stock zone division (⅓ / ½ / ⅔ across, ½ vertically), resizing the windows on
+  both sides.
 - **Swap**: drag a tiled window onto another tiled window's interior — they
   exchange regions on release.
 - **Takeover**: drag a free window onto a tiled window's interior — the tiled
   one becomes free at the dragged window's original position and size, and the
   free one takes the region.
 - **Center**: modifier-double-click any window's title bar — tiled or free, it
-  sits at its free size, centered on the screen. Double-click again restores
-  the exact original position and size.
+  sits at its free size, centered on the screen and brought to the front.
+  Double-click again undoes the centering: the window returns to the exact
+  position and size it had just before (its tile, or its free frame).
 - **Center resize**: drag an edge of a centered window — it resizes about its
   fixed center.
 - **Edge snap-resize**: drag an edge of a free window — the dragged edge follows

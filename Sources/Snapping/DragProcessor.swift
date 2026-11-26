@@ -54,6 +54,7 @@ final class DragProcessor {
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
+    private var lastEdgeClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID, edge: Edge)?
 
     private let dragStartDistance: CGFloat = 4
 
@@ -106,14 +107,19 @@ final class DragProcessor {
 
         let modifierHeld = settings.modifier.isHeld(in: flags)
 
-        // Modifier-double-click on a title bar.
+        // Modifier-double-click on a title bar (but not on an edge — an edge
+        // double-click snaps the boundary instead, see below).
         let now = ProcessInfo.processInfo.systemUptime
+        let titleBarHit = target.map {
+            location.y - $0.frame.minY <= settings.titleBarBand &&
+            edgeHits(in: $0.frame, at: location, band: settings.edgeBand).isEmpty
+        } ?? false
         if modifierHeld, let target,
            let last = lastClick,
-           now - last.time < 0.5,
+           now - last.time < NSEvent.doubleClickInterval,
            hypot(location.x - last.point.x, location.y - last.point.y) < 5,
            last.windowID == target.windowID,
-           location.y - target.frame.minY <= settings.titleBarBand {
+           titleBarHit {
             if let entry = layout.entries[target.windowID], entry.placement == .centered {
                 restoreExact(entry)
             } else if let entry = layout.entries[target.windowID] {
@@ -139,6 +145,20 @@ final class DragProcessor {
             if let target, !edges.isEmpty {
                 let live = axElement(for: target).flatMap { windows.frame(of: $0) } ?? target.frame
                 let work = workArea(around: live)
+                let nearest = edges.min { edgeDistance(live, edge: $0, p: location) < edgeDistance(live, edge: $1, p: location) } ?? edges[0]
+
+                // Modifier-double-click on a shared edge → snap the boundary to
+                // the closest stock zone division.
+                if let last = lastEdgeClick,
+                   now - last.time < NSEvent.doubleClickInterval,
+                   last.windowID == target.windowID,
+                   hypot(location.x - last.point.x, location.y - last.point.y) < 5 {
+                    snapEdgeToStock(edge: last.edge, target: target, live: live)
+                    lastEdgeClick = nil
+                    return true
+                }
+                lastEdgeClick = (now, location, target.windowID, nearest)
+
                 if let entry = layout.entries[target.windowID] {
                     if entry.placement == .tiled {
                         var neighborsByEdge: [Edge: [CGWindowID]] = [:]
@@ -408,6 +428,11 @@ final class DragProcessor {
         }
         windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
         var updated = entry
+        // Remember the pre-centering state so a second double-click undoes it.
+        if entry.placement != .centered {
+            updated.centeredFrom = entry.frame
+            updated.centeredFromTiled = entry.placement == .tiled
+        }
         updated.frame = frame
         updated.placement = .centered
         layout.register(updated)
@@ -428,21 +453,34 @@ final class DragProcessor {
             .map(Geometry.screenNumber(of:)) ?? 0
         layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
                                   frame: frame, originalFrame: info.frame,
-                                  screenID: screenID, placement: .centered))
+                                  screenID: screenID, placement: .centered,
+                                  centeredFrom: info.frame, centeredFromTiled: false))
         Haptics.levelChange()
-        snapLog("centered free #\(info.windowID) at \(frame)")
+        snapLog("centered free #\(info.windowID) at \(frame) (from \(info.frame))")
     }
 
-    /// Double-click on a centered window: exact original position and size,
-    /// regardless of the restore-on-drag-away preference.
+    /// Double-click on a centered window: undo the centering — restore the
+    /// exact position/size the window had just before it was centered, whether
+    /// that was a tiled region or a free frame.
     private func restoreExact(_ entry: SnapEntry) {
-        if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
-            windows.setFrame(ax, to: entry.originalFrame)
+        guard let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) else { return }
+        if entry.centeredFromTiled, let tiled = entry.centeredFrom {
+            windows.setFrame(ax, to: tiled)
+            var restored = entry
+            restored.frame = tiled
+            restored.placement = .tiled
+            restored.centeredFrom = nil
+            restored.centeredFromTiled = false
+            layout.register(restored)
+            snapLog("un-centered #\(entry.windowID) back to tile \(tiled)")
+        } else {
+            let frame = entry.centeredFrom ?? entry.originalFrame
+            windows.setFrame(ax, to: frame)
+            layout.remove(entry.windowID)
+            snapLog("restored free #\(entry.windowID) at \(frame)")
         }
         windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
-        layout.remove(entry.windowID)
         Haptics.levelChange()
-        snapLog("restored exact #\(entry.windowID) at \(entry.originalFrame)")
     }
 
     // MARK: Resize helpers
@@ -551,10 +589,52 @@ final class DragProcessor {
         return min(max(raw, lo), hi)
     }
 
+    /// Modifier-double-click on an edge: move the shared boundary to the
+    /// nearest stock zone division (⅓ / ½ / ⅔ horizontally, ½ vertically),
+    /// resizing the window and every neighbor that shares the boundary.
+    private func snapEdgeToStock(edge: Edge, target: WindowInfo, live: CGRect) {
+        guard let entry = layout.entries[target.windowID], entry.placement == .tiled else { return }
+        let work = workArea(around: live)
+        guard work.width > 0, work.height > 0 else { return }
+        let g = settings.gap
+        // The boundary between windows sits half a gap beyond the window edge.
+        let seam: CGFloat
+        switch edge {
+        case .right:  seam = live.maxX + g / 2
+        case .left:   seam = live.minX - g / 2
+        case .bottom: seam = live.maxY + g / 2
+        case .top:    seam = live.minY - g / 2
+        }
+        let origin = edge.isHorizontal ? work.minX : work.minY
+        let span = edge.isHorizontal ? work.width : work.height
+        let fractions: [CGFloat] = edge.isHorizontal ? [1.0 / 3.0, 0.5, 2.0 / 3.0] : [0.5]
+        guard let line = fractions.map({ origin + $0 * span })
+            .min(by: { abs($0 - seam) < abs($1 - seam) }) else { return }
+        guard abs(line - seam) > 0.5 else {
+            snapLog("edge snap: \(edge) already on \(line)")
+            return
+        }
+
+        var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
+        let neighbors = sharedEdgeNeighbors(of: entry, edge: edge, liveFrame: live)
+        for id in neighbors {
+            if let e = layout.entries[id] {
+                startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
+                    .flatMap { windows.frame(of: $0) } ?? e.frame
+            }
+        }
+        let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
+                                       neighbors: neighbors, work: work, raw: line - seam)
+        for (id, f) in startFrames {
+            applyFrame(id: id, frame: adjustedFrame(f, edge: edge, delta: delta, primary: id == target.windowID))
+        }
+        Haptics.levelChange()
+        snapLog("edge snap \(edge): seam \(seam) -> \(seam + delta) (\(neighbors.count) neighbor(s))")
+    }
+
     /// Move the shared grid line by `delta`. The primary window's dragged edge
     /// moves; each neighbor's opposite edge moves with it.
-    private func adjustedFrame(_ f: CGRect, edge: Edge, delta: CGFloat, primary: Bool) -> CGRect {
-        var r = f
+    private func adjustedFrame(_ f: CGRect, edge: Edge, delta: CGFloat, primary: Bool) -> CGRect {        var r = f
         switch (edge, primary) {
         case (.right, true), (.left, false):
             r.size.width += delta

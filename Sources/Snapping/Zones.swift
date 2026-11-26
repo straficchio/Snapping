@@ -151,16 +151,17 @@ enum Zones {
         return SnapCandidate(kind: .fillScreen, frame: frame, neighborID: nil, neighborFrame: nil)
     }
 
-    /// The void zone: the largest uncovered rectangle adjacent to at least one
-    /// tiled window, clipped to the work area. Offered in three vertical
-    /// variants — top half, bottom half, full height — like the grid zones, so
-    /// a tile wider than half still has a landing zone that fills the rest.
+    /// The void zone: the uncovered rectangle beside a tiled window, clipped to
+    /// the work area, offered in three vertical variants — top half, bottom
+    /// half, full height. Where the grid can't be used beside a wide tile, this
+    /// fills the gap exactly.
     private static func voidCandidate(at mouse: CGPoint, screenID: CGDirectDisplayID,
                                       layout: SnapLayout, visible: CGRect,
                                       settings: Settings) -> SnapCandidate? {
-        guard let full = largestVoidRect(screenID: screenID, layout: layout,
-                                         visible: visible, settings: settings),
-              full.contains(mouse) else { return nil }
+        let rects = voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        // Pick the largest void containing the cursor.
+        guard let full = rects.filter({ $0.contains(mouse) })
+            .max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
         let g = settings.gap
         let fy = (mouse.y - full.minY) / full.height
         let height: SnapCandidate.Kind.Height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
@@ -169,13 +170,14 @@ enum Zones {
                              neighborID: nil, neighborFrame: nil)
     }
 
-    /// The three void variants, for the zone-map overlay while dragging.
+    /// The three variants of every void, for the zone-map overlay.
     static func voidZones(screenID: CGDirectDisplayID, layout: SnapLayout,
                           visible: CGRect, settings: Settings) -> [CGRect] {
-        guard let full = largestVoidRect(screenID: screenID, layout: layout,
-                                         visible: visible, settings: settings) else { return [] }
-        return [SnapCandidate.Kind.Height.full, .top, .bottom]
-            .map { voidFrame(full, height: $0, gap: settings.gap) }
+        voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+            .flatMap { rect in
+                [SnapCandidate.Kind.Height.full, .top, .bottom]
+                    .map { voidFrame(rect, height: $0, gap: settings.gap) }
+            }
     }
 
     private static func voidFrame(_ full: CGRect, height: SnapCandidate.Kind.Height,
@@ -194,16 +196,16 @@ enum Zones {
         return frame
     }
 
-    /// Largest uncovered rectangle that borders at least one tiled window.
-    /// Computed by maximal-rectangle search over the uncovered strips, so a
-    /// tile wider than half still leaves a usable landing zone beside it.
-    private static func largestVoidRect(screenID: CGDirectDisplayID, layout: SnapLayout,
-                                        visible: CGRect, settings: Settings) -> CGRect? {
+    /// Uncovered rectangles that border at least one tiled window along a seam,
+    /// staying within that window's extent along the seam. Computed by a
+    /// maximal-rectangle search over uncovered strips.
+    private static func voidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
+                                  visible: CGRect, settings: Settings) -> [CGRect] {
         let g = settings.gap
         let work = visible.insetBy(dx: g, dy: g)
-        guard work.width > 0, work.height > 0 else { return nil }
+        guard work.width > 0, work.height > 0 else { return [] }
         let windows = layout.entries(on: screenID)
-        guard !windows.isEmpty else { return nil }
+        guard !windows.isEmpty else { return [] }
         let minW = max(settings.minWindowWidth, work.width * 0.08)
         let minH = max(settings.minWindowHeight, work.height * 0.08)
 
@@ -222,17 +224,22 @@ enum Zones {
         func overlapped(_ r: CGRect) -> Bool {
             windows.contains { $0.frame.intersects(r) }
         }
-        func touchesWindow(_ r: CGRect) -> Bool {
+        // The rect must be a filler *alongside* a window: it shares a seam with
+        // the window and stays within that window's extent along the seam.
+        // This rejects accidental full-width bands above/below groups of tiles.
+        func fillsGapBeside(_ r: CGRect) -> Bool {
             windows.contains { e in
                 let f = e.frame
-                let horizontal = abs(r.maxX - (f.minX - g)) <= 2 || abs(r.minX - (f.maxX + g)) <= 2
-                let vertical = abs(r.maxY - (f.minY - g)) <= 2 || abs(r.minY - (f.maxY + g)) <= 2
-                let spans = (r.minY < f.maxY && r.maxY > f.minY) || (r.minX < f.maxX && r.maxX > f.minX)
-                return spans && (horizontal || vertical)
+                let tol: CGFloat = 2
+                let vSeam = abs(r.maxX - (f.minX - g)) <= tol || abs(r.minX - (f.maxX + g)) <= tol
+                let vInside = r.minY >= f.minY - tol && r.maxY <= f.maxY + tol
+                let hSeam = abs(r.maxY - (f.minY - g)) <= tol || abs(r.minY - (f.maxY + g)) <= tol
+                let hInside = r.minX >= f.minX - tol && r.maxX <= f.maxX + tol
+                return (vSeam && vInside) || (hSeam && hInside)
             }
         }
 
-        var best: CGRect?
+        var rects: [CGRect] = []
         for i in 0..<(xEdges.count - 1) {
             for j in (i + 1)..<xEdges.count {
                 let x0 = xEdges[i], x1 = xEdges[j]
@@ -242,17 +249,13 @@ enum Zones {
                         let y0 = yEdges[k], y1 = yEdges[l]
                         guard y1 - y0 >= minH else { continue }
                         let r = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-                        guard !overlapped(r), touchesWindow(r) else { continue }
-                        if let b = best {
-                            if r.width * r.height > b.width * b.height { best = r }
-                        } else {
-                            best = r
-                        }
+                        guard !overlapped(r), fillsGapBeside(r) else { continue }
+                        rects.append(r)
                     }
                 }
             }
         }
-        return best
+        return rects
     }
 
     private static func gridCandidate(at mouse: CGPoint, visible: CGRect, settings: Settings) -> SnapCandidate? {

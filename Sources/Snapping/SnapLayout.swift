@@ -14,6 +14,10 @@ struct SnapEntry {
     let originalFrame: CGRect    // pre-snap frame, restored when dragged away
     let screenID: CGDirectDisplayID
     var placement: Placement = .tiled
+    /// State to undo a centering on a second modifier-double-click: the frame
+    /// and whether the window was tiled before being centered.
+    var centeredFrom: CGRect? = nil
+    var centeredFromTiled: Bool = false
 }
 
 /// Registry of tiled/centered windows — the heart of the snap engine.
