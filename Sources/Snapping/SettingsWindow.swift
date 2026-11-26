@@ -166,7 +166,7 @@ final class SettingsWindow {
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.alignment = .right
-        versionLabel.frame = NSRect(x: 0, y: -2, width: 54, height: 16)
+        versionLabel.frame = NSRect(x: 0, y: -1, width: 54, height: 16)
         versionHolder.addSubview(versionLabel)
         let versionAccessory = NSTitlebarAccessoryViewController()
         versionAccessory.view = versionHolder
