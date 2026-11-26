@@ -36,7 +36,9 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
 - **Constrained resize**: drag a shared edge (or corner) between tiled windows —
   the grid line(s) move and every window touching them resizes live, respecting
   minimum sizes. Presses in the gap seam work too. Releasing the modifier
-  mid-drag reverts.
+  mid-drag reverts. When the dragged edge has no neighbouring window (empty
+  space beside it), it magnetically snaps to the nearest landing-zone edge
+  within 10 pt.
 - **Edge snap**: modifier-double-click a shared edge — it jumps to the nearest
   stock zone division (⅓ / ½ / ⅔ across, ½ vertically), resizing the windows on
   both sides.

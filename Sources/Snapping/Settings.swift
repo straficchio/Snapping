@@ -149,6 +149,10 @@ final class Settings {
     /// Hot zone around a window frame edge that starts a resize drag.
     let edgeBand: CGFloat = 5
 
+    /// Magnetic distance (points) within which a resize edge snaps to the
+    /// nearest landing-zone edge.
+    let snapTolerance: CGFloat = 10
+
     /// Title-bar band for the modifier-double-click center action.
     let titleBarBand: CGFloat = 30
 

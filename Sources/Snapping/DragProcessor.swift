@@ -253,6 +253,38 @@ final class DragProcessor {
                                                   neighbors: neighborsByEdge[edge] ?? [],
                                                   work: work, raw: raw)
             }
+            // Magnetic snapping into empty space: an edge with no neighbour on
+            // its side follows the nearest landing-zone edge when close.
+            if let primary = startFrames[target.windowID] {
+                let zones = Zones.gridZones(work: work, gap: settings.gap)
+                for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
+                    let candidates: [CGFloat]
+                    let base: CGFloat
+                    switch edge {
+                    case .right:
+                        candidates = zones.flatMap { [$0.minX, $0.maxX] }
+                        base = primary.maxX
+                    case .left:
+                        candidates = zones.flatMap { [$0.minX, $0.maxX] }
+                        base = primary.minX
+                    case .bottom:
+                        candidates = zones.flatMap { [$0.minY, $0.maxY] }
+                        base = primary.maxY
+                    case .top:
+                        candidates = zones.flatMap { [$0.minY, $0.maxY] }
+                        base = primary.minY
+                    }
+                    let proposed = base + (deltas[edge] ?? 0)
+                    guard let nearest = candidates.min(by: {
+                        abs($0 - proposed) < abs($1 - proposed)
+                    }), abs(nearest - proposed) <= settings.snapTolerance else { continue }
+                    let adjusted = (edge.isHorizontal ? location.x - startMouse.x
+                                                      : location.y - startMouse.y) + (nearest - proposed)
+                    deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
+                                                      neighbors: neighborsByEdge[edge] ?? [],
+                                                      work: work, raw: adjusted)
+                }
+            }
             for (id, f) in startFrames {
                 var r = f
                 for edge in edges {
