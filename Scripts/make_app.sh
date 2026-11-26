@@ -52,7 +52,10 @@ fi
 # Sign with the local dev certificate (Scripts/dev-cert) so the app keeps a
 # stable identity across rebuilds and the Device Control & Data Access
 # (Accessibility) grant survives. Falls back to ad-hoc if it's missing.
-if security find-identity -p codesigning 2>/dev/null | grep -q "Snapping Dev"; then
+# Set SKIP_SIGN=1 to assemble the bundle without signing (e.g. for CI).
+if [[ "${SKIP_SIGN:-0}" == "1" ]]; then
+    echo "skipping codesign (SKIP_SIGN=1)"
+elif security find-identity -p codesigning 2>/dev/null | grep -q "Snapping Dev"; then
     codesign --force --sign "Snapping Dev" "$APP"
 else
     codesign --force --sign - "$APP"

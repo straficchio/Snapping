@@ -1,0 +1,44 @@
+name: Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned app
+    runs-on: macos-14
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Build app bundle (unsigned)
+        env:
+          SKIP_SIGN: "1"
+        run: |
+          chmod +x Scripts/make_app.sh
+          ./Scripts/make_app.sh
+
+      - name: Package
+        run: |
+          NAME="Snapping-${GITHUB_REF_NAME:-dev}"
+          ditto -c -k --keepParent .build/Snapping.app "${NAME}.zip"
+          echo "ARTIFACT=${NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: ${{ env.ARTIFACT }}.zip
+          if-no-files-found: error
+          retention-days: 30
