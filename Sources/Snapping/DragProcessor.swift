@@ -419,10 +419,7 @@ final class DragProcessor {
     }
 
     private func centerWindow(_ entry: SnapEntry) {
-        let work = workArea(around: entry.frame)
-        let size = entry.originalFrame.size
-        let frame = CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
-                           width: size.width, height: size.height)
+        let frame = centeredFrame(around: entry.frame)
         if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
             windows.setFrame(ax, to: frame)
         }
@@ -441,10 +438,7 @@ final class DragProcessor {
     }
 
     private func centerFreeWindow(_ info: WindowInfo) {
-        let work = workArea(around: info.frame)
-        let size = info.frame.size
-        let frame = CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
-                           width: size.width, height: size.height)
+        let frame = centeredFrame(around: info.frame)
         if let ax = axElement(for: info) {
             windows.setFrame(ax, to: frame)
         }
@@ -686,6 +680,20 @@ final class DragProcessor {
         let extras = Zones.voidZones(screenID: Geometry.screenNumber(of: screen),
                                      layout: layout, visible: visible, settings: settings)
         zoneMap.show(on: screen, belowWindowID: belowWindowID, extraZones: extras)
+    }
+
+    /// Frame for a centered window: a fixed fraction of the *screen* in both
+    /// dimensions (so the window keeps the screen's proportions), placed at the
+    /// center of the work area.
+    private func centeredFrame(around frame: CGRect) -> CGRect {
+        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
+        guard let screen else { return frame }
+        let screenCG = Geometry.toCG(screen.frame)
+        let work = workArea(around: frame)
+        let f = settings.centerFraction
+        let size = CGSize(width: screenCG.width * f, height: screenCG.height * f)
+        return CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
+                      width: size.width, height: size.height)
     }
 
     private func workArea(around frame: CGRect) -> CGRect {        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first

@@ -124,4 +124,8 @@ final class Settings {
 
     /// Title-bar band for the modifier-double-click center action.
     let titleBarBand: CGFloat = 30
+
+    /// Size of a centered window as a fraction of the screen, keeping the
+    /// screen's own proportions.
+    let centerFraction: CGFloat = 0.70
 }
