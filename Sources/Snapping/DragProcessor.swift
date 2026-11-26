@@ -29,6 +29,7 @@ final class DragProcessor {
         case passthrough
         case constrainedResize(edges: [Edge], startFrames: [CGWindowID: CGRect],
                                neighborsByEdge: [Edge: [CGWindowID]],
+                               emptyTargets: [Edge: CGRect],
                                startMouse: CGPoint, work: CGRect)
         case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
         case zoneEdgeResize(edges: [Edge], startFrame: CGRect)
@@ -212,6 +213,9 @@ final class DragProcessor {
                         }
                         mode = .constrainedResize(edges: edges, startFrames: startFrames,
                                                   neighborsByEdge: neighborsByEdge,
+                                                  emptyTargets: emptyResizeTargets(edges: edges,
+                                                                                   neighborsByEdge: neighborsByEdge,
+                                                                                   frame: live),
                                                   startMouse: location, work: work)
                         snapLog("constrainedResize \(edges) neighbors=\(neighborsByEdge)")
                     } else {
@@ -245,7 +249,7 @@ final class DragProcessor {
     private func mouseDragged(to location: CGPoint, flags: CGEventFlags) -> Bool {
         guard let target else { return false }
         switch mode {
-        case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let startMouse, let work):
+        case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let emptyTargets, let startMouse, let work):
             var deltas: [Edge: CGFloat] = [:]
             for edge in edges {
                 let raw = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
@@ -283,6 +287,19 @@ final class DragProcessor {
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                       neighbors: neighborsByEdge[edge] ?? [],
                                                       work: work, raw: adjusted)
+                }
+
+                // Highlight the empty zone this edge will expand into on release.
+                var highlight: CGRect?
+                for edge in edges {
+                    guard let void = emptyTargets[edge],
+                          isCursorOnEmptySide(edge, of: primary, at: location) else { continue }
+                    highlight = void
+                }
+                if let highlight {
+                    hud.show(frame: highlight, belowWindowID: target.windowID, animated: true)
+                } else {
+                    hud.hide()
                 }
             }
             for (id, f) in startFrames {
@@ -384,7 +401,7 @@ final class DragProcessor {
     private func flagsChanged(flags: CGEventFlags) {
         guard !settings.modifier.isHeld(in: flags) else { return }
         switch mode {
-        case .constrainedResize(_, let startFrames, _, _, _):
+        case .constrainedResize(_, let startFrames, _, _, _, _):
             for (id, f) in startFrames { applyFrame(id: id, frame: f) }
             mode = .idle
             clearCandidate()
@@ -408,7 +425,28 @@ final class DragProcessor {
 
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         switch mode {
-        case .constrainedResize, .centerResize, .zoneEdgeResize:
+        case .constrainedResize(let edges, let startFrames, _, let emptyTargets, _, let work):
+            // Release inside empty space: expand into the highlighted zone.
+            if let target, let primary = startFrames[target.windowID] {
+                var frame = primary
+                var expanded = false
+                for edge in edges {
+                    guard let void = emptyTargets[edge],
+                          isCursorOnEmptySide(edge, of: primary, at: location) else { continue }
+                    let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
+                                                   neighbors: [], work: work,
+                                                   raw: targetEdge(void, edge) - baseEdge(primary, edge))
+                    frame = adjustedFrame(frame, edge: edge, delta: delta, primary: true)
+                    expanded = true
+                }
+                if expanded {
+                    applyFrame(id: target.windowID, frame: frame)
+                }
+            }
+            Haptics.levelChange()
+            resetDrag()
+            return true
+        case .centerResize, .zoneEdgeResize:
             Haptics.levelChange()
             resetDrag()
             return true
@@ -634,6 +672,73 @@ final class DragProcessor {
     }
 
     // MARK: Resize helpers
+
+    /// For each resized edge with no neighbouring tiled window, the uncovered
+    /// area beside it that the window can expand into on release.
+    private func emptyResizeTargets(edges: [Edge], neighborsByEdge: [Edge: [CGWindowID]],
+                                    frame: CGRect) -> [Edge: CGRect] {
+        guard let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) else { return [:] }
+        let voids = Zones.voids(screenID: Geometry.screenNumber(of: screen),
+                                layout: layout,
+                                visible: Geometry.toCG(screen.visibleFrame),
+                                settings: settings)
+        let g = settings.gap
+        var targets: [Edge: CGRect] = [:]
+        for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
+            var best: CGRect?
+            for void in voids {
+                let overlaps: Bool
+                let adjacent: Bool
+                switch edge {
+                case .bottom:
+                    overlaps = void.maxX > frame.minX && void.minX < frame.maxX
+                    adjacent = abs(void.minY - (frame.maxY + g)) <= 2
+                case .top:
+                    overlaps = void.maxX > frame.minX && void.minX < frame.maxX
+                    adjacent = abs(void.maxY - (frame.minY - g)) <= 2
+                case .left:
+                    overlaps = void.maxY > frame.minY && void.minY < frame.maxY
+                    adjacent = abs(void.maxX - (frame.minX - g)) <= 2
+                case .right:
+                    overlaps = void.maxY > frame.minY && void.minY < frame.maxY
+                    adjacent = abs(void.minX - (frame.maxX + g)) <= 2
+                }
+                guard overlaps, adjacent else { continue }
+                if best == nil || void.width * void.height > best!.width * best!.height {
+                    best = void
+                }
+            }
+            if let best { targets[edge] = best }
+        }
+        return targets
+    }
+
+    private func isCursorOnEmptySide(_ edge: Edge, of frame: CGRect, at p: CGPoint) -> Bool {
+        switch edge {
+        case .left:   return p.x < frame.minX
+        case .right:  return p.x > frame.maxX
+        case .top:    return p.y < frame.minY
+        case .bottom: return p.y > frame.maxY
+        }
+    }
+
+    private func baseEdge(_ frame: CGRect, _ edge: Edge) -> CGFloat {
+        switch edge {
+        case .left:   return frame.minX
+        case .right:  return frame.maxX
+        case .top:    return frame.minY
+        case .bottom: return frame.maxY
+        }
+    }
+
+    private func targetEdge(_ rect: CGRect, _ edge: Edge) -> CGFloat {
+        switch edge {
+        case .left:   return rect.minX
+        case .right:  return rect.maxX
+        case .top:    return rect.minY
+        case .bottom: return rect.maxY
+        }
+    }
 
     /// Edges whose hot zone contains the point: at most one horizontal and one
     /// vertical (a corner press yields both).

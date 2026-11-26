@@ -173,11 +173,17 @@ enum Zones {
     /// The three variants of every void, for the zone-map overlay.
     static func voidZones(screenID: CGDirectDisplayID, layout: SnapLayout,
                           visible: CGRect, settings: Settings) -> [CGRect] {
-        voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        voids(screenID: screenID, layout: layout, visible: visible, settings: settings)
             .flatMap { rect in
                 [SnapCandidate.Kind.Height.full, .top, .bottom]
                     .map { voidFrame(rect, height: $0, gap: settings.gap) }
             }
+    }
+
+    /// Raw uncovered rectangles beside tiled windows (no height variants).
+    static func voids(screenID: CGDirectDisplayID, layout: SnapLayout,
+                      visible: CGRect, settings: Settings) -> [CGRect] {
+        voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
     }
 
     private static func voidFrame(_ full: CGRect, height: SnapCandidate.Kind.Height,
