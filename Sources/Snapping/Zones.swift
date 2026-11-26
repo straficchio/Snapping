@@ -146,7 +146,7 @@ enum Zones {
     }
 
     private static func fillCandidate(at mouse: CGPoint, visible: CGRect, settings: Settings) -> SnapCandidate? {
-        guard settings.topFillEnabled, mouse.y < visible.minY + settings.topEdgeBand else { return nil }
+        guard mouse.y < visible.minY + settings.topEdgeBand else { return nil }
         let frame = visible.insetBy(dx: settings.gap, dy: settings.gap)
         return SnapCandidate(kind: .fillScreen, frame: frame, neighborID: nil, neighborFrame: nil)
     }

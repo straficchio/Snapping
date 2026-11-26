@@ -76,7 +76,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(modifierItem)
 
         addToggle(menu, title: "Snap to Screen Sides", action: #selector(toggleSideTile), state: settings.sideTileEnabled)
-        addToggle(menu, title: "Fill Screen at Top / Menu Bar", action: #selector(toggleTopFill), state: settings.topFillEnabled)
         addToggle(menu, title: "Restore Size When Dragging Away", action: #selector(toggleRestore), state: settings.restoreOnUnsnap)
         addToggle(menu, title: "Show Zone Map While Dragging", action: #selector(toggleZoneMap), state: settings.showZoneMap)
 
@@ -133,7 +132,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func toggleSideTile() { settings.sideTileEnabled.toggle() }
-    @objc private func toggleTopFill() { settings.topFillEnabled.toggle() }
     @objc private func toggleRestore() { settings.restoreOnUnsnap.toggle() }
     @objc private func toggleZoneMap() { settings.showZoneMap.toggle() }
 

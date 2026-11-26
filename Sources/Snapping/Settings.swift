@@ -48,7 +48,6 @@ final class Settings {
     private enum Key {
         static let modifier = "dragModifier"
         static let sideTile = "dragWindowsToScreenSideToTile"
-        static let topFill = "dragWindowsToMenuBarToFillScreen"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
         static let edgeThreshold = "edgeThreshold"
@@ -59,7 +58,6 @@ final class Settings {
         defaults.register(defaults: [
             Key.modifier: DragModifier.controlOption.rawValue,
             Key.sideTile: true,
-            Key.topFill: true,
             Key.restore: true,
             Key.gap: 8.0,
             Key.edgeThreshold: 12.0,
@@ -75,11 +73,6 @@ final class Settings {
     var sideTileEnabled: Bool {
         get { defaults.bool(forKey: Key.sideTile) }
         set { defaults.set(newValue, forKey: Key.sideTile) }
-    }
-
-    var topFillEnabled: Bool {
-        get { defaults.bool(forKey: Key.topFill) }
-        set { defaults.set(newValue, forKey: Key.topFill) }
     }
 
     var restoreOnUnsnap: Bool {
