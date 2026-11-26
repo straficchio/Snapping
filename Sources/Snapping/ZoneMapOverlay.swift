@@ -28,7 +28,7 @@ final class ZoneMapOverlay {
         var windowFrameOrigin: CGPoint = .zero
     }
 
-    func show(on screen: NSScreen, belowWindowID: CGWindowID) {
+    func show(on screen: NSScreen, belowWindowID: CGWindowID, extraZones: [CGRect] = []) {
         let id = Geometry.screenNumber(of: screen)
         let panel: NSPanel
         if let existing = panels[id] {
@@ -52,7 +52,7 @@ final class ZoneMapOverlay {
         }
         guard let view = panel.contentView as? MapView else { return }
         let work = Geometry.toCG(screen.visibleFrame).insetBy(dx: Settings.shared.gap, dy: Settings.shared.gap)
-        view.zones = Zones.gridZones(work: work, gap: Settings.shared.gap)
+        view.zones = Zones.gridZones(work: work, gap: Settings.shared.gap) + extraZones
         view.needsDisplay = true
         if !panel.isVisible {
             panel.order(.below, relativeTo: Int(belowWindowID))

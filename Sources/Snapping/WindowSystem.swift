@@ -126,6 +126,19 @@ final class WindowSystem {
         return ok
     }
 
+    // MARK: Foreground
+
+    /// Activate the owning app and raise the window, so centering brings the
+    /// window to the front.
+    func bringToFront(pid: pid_t, windowID: CGWindowID) {
+        if let app = NSRunningApplication(processIdentifier: pid) {
+            app.activate(options: [.activateIgnoringOtherApps])
+        }
+        if let ax = axElement(pid: pid, windowID: windowID) {
+            AXUIElementPerformAction(ax, kAXRaiseAction as CFString)
+        }
+    }
+
     func invalidate(windowID: CGWindowID) {
         axCache.removeValue(forKey: windowID)
     }

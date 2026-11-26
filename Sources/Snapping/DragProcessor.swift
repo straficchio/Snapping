@@ -234,7 +234,7 @@ final class DragProcessor {
                     Haptics.levelChange()
                 }
                 if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
-                    zoneMap.show(on: screen, belowWindowID: target.windowID)
+                    showZoneMap(on: screen, belowWindowID: target.windowID)
                 }
             }
             return true
@@ -251,7 +251,7 @@ final class DragProcessor {
                                            draggedTiled: layout.isTiled(target.windowID),
                                            layout: layout, settings: settings)
                 if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
-                    zoneMap.show(on: screen, belowWindowID: target.windowID)
+                    showZoneMap(on: screen, belowWindowID: target.windowID)
                 }
                 if next != candidate {
                     snapLog("candidate \(next.map { "\($0.kind) \($0.frame)" } ?? "nil") at (\(Int(location.x)), \(Int(location.y)))")
@@ -406,6 +406,7 @@ final class DragProcessor {
         if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
             windows.setFrame(ax, to: frame)
         }
+        windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
         var updated = entry
         updated.frame = frame
         updated.placement = .centered
@@ -422,6 +423,7 @@ final class DragProcessor {
         if let ax = axElement(for: info) {
             windows.setFrame(ax, to: frame)
         }
+        windows.bringToFront(pid: info.pid, windowID: info.windowID)
         let screenID = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY))
             .map(Geometry.screenNumber(of:)) ?? 0
         layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
@@ -437,6 +439,7 @@ final class DragProcessor {
         if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
             windows.setFrame(ax, to: entry.originalFrame)
         }
+        windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
         layout.remove(entry.windowID)
         Haptics.levelChange()
         snapLog("restored exact #\(entry.windowID) at \(entry.originalFrame)")
@@ -597,8 +600,15 @@ final class DragProcessor {
         layout.updateFrame(id, frame: frame)
     }
 
-    private func workArea(around frame: CGRect) -> CGRect {
-        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
+    /// Show the screen's zone map, including the computed void variants.
+    private func showZoneMap(on screen: NSScreen, belowWindowID: CGWindowID) {
+        let visible = Geometry.toCG(screen.visibleFrame)
+        let extras = Zones.voidZones(screenID: Geometry.screenNumber(of: screen),
+                                     layout: layout, visible: visible, settings: settings)
+        zoneMap.show(on: screen, belowWindowID: belowWindowID, extraZones: extras)
+    }
+
+    private func workArea(around frame: CGRect) -> CGRect {        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
         guard let screen else { return frame }
         return Geometry.toCG(screen.visibleFrame).insetBy(dx: settings.gap, dy: settings.gap)
     }
