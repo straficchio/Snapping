@@ -62,6 +62,40 @@ final class DragProcessor {
         tap.start()
     }
 
+    func stop() {
+        tap.stop()
+        resetDrag()
+    }
+
+    /// Master switch from the menu: enable or fully disable snapping.
+    func setEnabled(_ enabled: Bool) {
+        if enabled {
+            _ = tap.start()
+        } else {
+            stop()
+        }
+    }
+
+    /// Center (or un-center) the window focused in the frontmost app.
+    func bringFocusedWindowToCenter() {
+        guard settings.snappingEnabled else { return }
+        guard let info = windows.focusedWindow() else {
+            snapLog("bring to center: no focused window")
+            return
+        }
+        target = nil
+        targetAX = nil
+        if let entry = layout.entries[info.windowID] {
+            if entry.placement == .centered {
+                restoreExact(entry)
+            } else {
+                centerWindow(entry)
+            }
+        } else {
+            centerFreeWindow(info)
+        }
+    }
+
     var isRunning: Bool { tap.isRunning }
 
     // MARK: Events
@@ -69,6 +103,7 @@ final class DragProcessor {
     private var sawFirstEvent = false
 
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
+        guard settings.snappingEnabled else { return false }
         if !sawFirstEvent {
             sawFirstEvent = true
             snapLog("first event received (type \(type.rawValue)) — tap is delivering")
@@ -480,6 +515,7 @@ final class DragProcessor {
     /// Assign every open window to the closest free landing zone on its screen
     /// (best-matching windows pick first). Windows with no zone left stay free.
     func snapAllWindows() {
+        guard settings.snappingEnabled else { return }
         layout.prune(liveIDs: windows.onScreenWindowIDs())
 
         struct Job {

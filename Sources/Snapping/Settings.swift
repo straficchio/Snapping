@@ -39,8 +39,7 @@ enum DragModifier: String, CaseIterable {
     }
 }
 
-/// Persisted preferences: drag modifier, side-tile toggle, menu-bar fill
-/// toggle, gaps, …
+/// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
 final class Settings {
     static let shared = Settings()
     private let defaults = UserDefaults.standard
@@ -51,6 +50,7 @@ final class Settings {
         static let gap = "gap"
         static let edgeThreshold = "edgeThreshold"
         static let showZoneMap = "showZoneMap"
+        static let enabled = "snappingEnabled"
     }
 
     init() {
@@ -60,7 +60,14 @@ final class Settings {
             Key.gap: 8.0,
             Key.edgeThreshold: 12.0,
             Key.showZoneMap: true,
+            Key.enabled: true,
         ])
+    }
+
+    /// Master switch; false temporarily stops the event tap.
+    var snappingEnabled: Bool {
+        get { defaults.bool(forKey: Key.enabled) }
+        set { defaults.set(newValue, forKey: Key.enabled) }
     }
 
     var modifier: DragModifier {
@@ -73,8 +80,7 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.restore) }
     }
 
-    /// Draw all snap targets as faint outlines while dragging (the
-    /// full-screen zone-map overlay).
+    /// Draw all snap targets as faint outlines while dragging.
     var showZoneMap: Bool {
         get { defaults.bool(forKey: Key.showZoneMap) }
         set { defaults.set(newValue, forKey: Key.showZoneMap) }
@@ -87,21 +93,46 @@ final class Settings {
     }
 
     /// Width of the screen-edge band that triggers side tiling.
-    /// Width of the screen-edge band that triggers side tiling.
     var edgeThreshold: CGFloat {
         get { CGFloat(defaults.double(forKey: Key.edgeThreshold)) }
         set { defaults.set(Double(newValue), forKey: Key.edgeThreshold) }
     }
 
+    // MARK: Shortcuts
+
+    var snapAllShortcut: Shortcut? {
+        get { readShortcut("snapAll", fallback: .defaultSnapAll) }
+        set { writeShortcut("snapAll", newValue) }
+    }
+
+    var bringToCenterShortcut: Shortcut? {
+        get { readShortcut("bringToCenter", fallback: .defaultBringToCenter) }
+        set { writeShortcut("bringToCenter", newValue) }
+    }
+
+    private func readShortcut(_ name: String, fallback: Shortcut) -> Shortcut? {
+        guard let keyCode = defaults.object(forKey: name + "KeyCode") as? Int else { return fallback }
+        guard keyCode >= 0 else { return nil }
+        let modifiers = UInt(defaults.integer(forKey: name + "Modifiers"))
+        let display = defaults.string(forKey: name + "Display") ?? fallback.display
+        return Shortcut(keyCode: keyCode, modifiers: modifiers, display: display)
+    }
+
+    private func writeShortcut(_ name: String, _ shortcut: Shortcut?) {
+        defaults.set(shortcut?.keyCode ?? -1, forKey: name + "KeyCode")
+        defaults.set(Int(shortcut?.modifiers ?? 0), forKey: name + "Modifiers")
+        defaults.set(shortcut?.display ?? "", forKey: name + "Display")
+    }
+
+    // MARK: Fixed tuning
+
     /// Top-edge band that triggers fill-screen: 50 pt.
     let topEdgeBand: CGFloat = 50
 
-    /// Fraction of a tiled window's region that acts as a split hover band.
     /// Fraction of a tiled region that acts as a split hover band: 25%.
     let splitBandFraction: CGFloat = 0.25
 
-    /// Minimum window size enforced by constrained / center / edge resizing
-    /// Enforced by constrained / center / edge resizing.
+    /// Minimum window size enforced by constrained / center / edge resizing.
     let minWindowWidth: CGFloat = 200
     let minWindowHeight: CGFloat = 120
 

@@ -139,6 +139,26 @@ final class WindowSystem {
         }
     }
 
+    /// The AX-focused window of the frontmost application, if it belongs to
+    /// another app. Its frame is read from the Accessibility API.
+    func focusedWindow() -> WindowInfo? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let pid = app.processIdentifier
+        guard pid != ownPID else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        let window = value as! AXUIElement
+        var wid: CGWindowID = 0
+        guard _AXUIElementGetWindow(window, &wid) == .success,
+              let frame = frame(of: window) else { return nil }
+        axCache[wid] = window
+        return WindowInfo(pid: pid, windowID: wid, frame: frame,
+                          title: "", ownerName: app.localizedName ?? "")
+    }
+
     func invalidate(windowID: CGWindowID) {
         axCache.removeValue(forKey: windowID)
     }

@@ -24,6 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleShortVersionString</key> <string>0.1.0</string>
     <key>CFBundleVersion</key>         <string>1</string>
     <key>LSMinimumSystemVersion</key>  <string>13.0</string>
+    <key>CFBundleIconFile</key>        <string>AppIcon</string>
     <key>LSUIElement</key>             <true/>
     <key>NSHighResolutionCapable</key> <true/>
     <key>NSPrincipalClass</key>        <string>NSApplication</string>
@@ -32,6 +33,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+# App icon (.icns generated from the 1024x1024 source).
+ICON_SRC=Resources/AppIcon-1024.png
+if [[ -f "$ICON_SRC" ]]; then
+    ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
+    mkdir -p "$ICONSET_DIR"
+    for size in 16 32 128 256 512; do
+        sips -z "$size" "$size" "$ICON_SRC" --out "$ICONSET_DIR/icon_${size}x${size}.png" >/dev/null
+        sips -z "$((size * 2))" "$((size * 2))" "$ICON_SRC" --out "$ICONSET_DIR/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET_DIR" -o "$APP/Contents/Resources/AppIcon.icns"
+    rm -rf "$(dirname "$ICONSET_DIR")"
+else
+    echo "warning: $ICON_SRC not found; building without an app icon" >&2
+fi
 
 # Sign with the local dev certificate (Scripts/dev-cert) so the app keeps a
 # stable identity across rebuilds and the Device Control & Data Access

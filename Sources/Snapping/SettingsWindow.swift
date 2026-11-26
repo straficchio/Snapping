@@ -1,0 +1,267 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+
+/// Settings window, centered on screen each time it opens.
+final class SettingsWindow {
+    private let settings = Settings.shared
+    private var window: NSWindow?
+    /// Called after a shortcut changes so global hot keys can be re-registered.
+    var shortcutsChanged: (() -> Void)?
+
+    func show() {
+        if window == nil { window = makeWindow() }
+        guard let window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        center(window)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: Window
+
+    private func center(_ window: NSWindow) {
+        let screen = NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else { return }
+        let size = window.frame.size
+        window.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
+                                      y: visible.midY - size.height / 2))
+    }
+
+    private func makeWindow() -> NSWindow {
+        let grid = NSGridView()
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        grid.columnSpacing = 16
+        grid.rowSpacing = 12
+
+        // Launch at Login
+        let launch = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleLaunch(_:)))
+        launch.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        addRow(grid, "Launch at Login",
+               tooltip: "Start Snapping automatically when you log in.",
+               control: launch)
+
+        // Drag modifier
+        let modifier = NSPopUpButton()
+        for m in DragModifier.allCases {
+            modifier.addItem(withTitle: m.label)
+            modifier.lastItem?.representedObject = m.rawValue
+        }
+        modifier.selectItem(withTitle: settings.modifier.label)
+        modifier.target = self
+        modifier.action = #selector(pickModifier(_:))
+        addRow(grid, "Drag Modifier",
+               tooltip: "Hold this key while dragging a window to reveal the snap targets.",
+               control: modifier)
+
+        // Restore
+        let restore = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRestore(_:)))
+        restore.state = settings.restoreOnUnsnap ? .on : .off
+        addRow(grid, "Restore Size When Dragging Away",
+               tooltip: "Dragging a snapped window away without the modifier returns it to its pre-snap size.",
+               control: restore)
+
+        // Zone map
+        let zoneMap = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleZoneMap(_:)))
+        zoneMap.state = settings.showZoneMap ? .on : .off
+        addRow(grid, "Show Zone Map While Dragging",
+               tooltip: "Outline every landing zone on screen while dragging.",
+               control: zoneMap)
+
+        // Gap
+        let gap = NSPopUpButton()
+        for g in [0.0, 4.0, 8.0, 12.0, 16.0, 24.0] {
+            gap.addItem(withTitle: "\(Int(g)) pt")
+            gap.lastItem?.representedObject = g
+        }
+        gap.selectItem(withTitle: "\(Int(settings.gap)) pt")
+        gap.target = self
+        gap.action = #selector(pickGap(_:))
+        addRow(grid, "Gap",
+               tooltip: "Space between snapped windows and at screen edges.",
+               control: gap)
+
+        // Edge trigger width
+        let edge = NSPopUpButton()
+        for t in [4.0, 8.0, 12.0, 20.0, 32.0] {
+            edge.addItem(withTitle: "\(Int(t)) pt")
+            edge.lastItem?.representedObject = t
+        }
+        edge.selectItem(withTitle: "\(Int(settings.edgeThreshold)) pt")
+        edge.target = self
+        edge.action = #selector(pickEdge(_:))
+        addRow(grid, "Edge Trigger Width",
+               tooltip: "How close to a window edge you must press to resize it.",
+               control: edge)
+
+        // Shortcuts
+        let snapAll = ShortcutRecorder()
+        snapAll.shortcut = settings.snapAllShortcut
+        snapAll.onChange = { [weak self] shortcut in
+            self?.settings.snapAllShortcut = shortcut
+            self?.shortcutsChanged?()
+        }
+        addRow(grid, "Snap All Windows Shortcut",
+               tooltip: "Global shortcut that snaps every open window to its nearest zone.",
+               control: snapAll)
+
+        let bring = ShortcutRecorder()
+        bring.shortcut = settings.bringToCenterShortcut
+        bring.onChange = { [weak self] shortcut in
+            self?.settings.bringToCenterShortcut = shortcut
+            self?.shortcutsChanged?()
+        }
+        addRow(grid, "Bring to Center Shortcut",
+               tooltip: "Global shortcut that centers (or un-centers) the focused window.",
+               control: bring)
+
+        if grid.numberOfColumns > 0 {
+            grid.column(at: 0).xPlacement = .trailing
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),                              styleMask: [.titled, .closable],
+                              backing: .buffered,
+                              defer: false)
+        window.title = "Snapping Settings"
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(grid)
+        if let content = window.contentView {
+            NSLayoutConstraint.activate([
+                grid.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+                grid.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -20),
+                grid.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+                grid.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            ])
+        }
+        let fitting = grid.fittingSize
+        window.setContentSize(NSSize(width: max(520, fitting.width + 40),
+                                     height: fitting.height + 40))
+        return window
+    }
+
+    private func addRow(_ grid: NSGridView, _ label: String, tooltip: String, control: NSView) {
+        let field = NSTextField(labelWithString: label)
+        field.alignment = .right
+        field.toolTip = tooltip
+        control.toolTip = tooltip
+        grid.addRow(with: [field, control])
+    }
+
+    // MARK: Actions
+
+    @objc private func toggleLaunch(_ sender: NSButton) {
+        let service = SMAppService.mainApp
+        do {
+            if sender.state == .on {
+                try service.register()
+                if service.status == .requiresApproval {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
+                }
+            } else {
+                try service.unregister()
+            }
+            snapLog("launch at login -> \(sender.state == .on ? "on" : "off")")
+        } catch {
+            snapLog("launch at login failed: \(error)")
+            sender.state = sender.state == .on ? .off : .on
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t update Login Items"
+            alert.informativeText = error.localizedDescription
+            alert.runModal()
+        }
+    }
+
+    @objc private func pickModifier(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let modifier = DragModifier(rawValue: raw) else { return }
+        settings.modifier = modifier
+    }
+
+    @objc private func toggleRestore(_ sender: NSButton) {
+        settings.restoreOnUnsnap = sender.state == .on
+    }
+
+    @objc private func toggleZoneMap(_ sender: NSButton) {
+        settings.showZoneMap = sender.state == .on
+    }
+
+    @objc private func pickGap(_ sender: NSPopUpButton) {
+        if let value = sender.selectedItem?.representedObject as? Double { settings.gap = value }
+    }
+
+    @objc private func pickEdge(_ sender: NSPopUpButton) {
+        if let value = sender.selectedItem?.representedObject as? Double { settings.edgeThreshold = value }
+    }
+}
+
+/// Button that records a global shortcut: click, then press the key combo.
+final class ShortcutRecorder: NSButton {
+    var shortcut: Shortcut? {
+        didSet { updateTitle() }
+    }
+    var onChange: ((Shortcut?) -> Void)?
+
+    private var monitor: Any?
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        bezelStyle = .rounded
+        font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        target = self
+        action = #selector(beginRecording)
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        updateTitle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func updateTitle() {
+        title = shortcut?.displayText ?? "None"
+    }
+
+    @objc private func beginRecording() {
+        guard monitor == nil else { return }
+        title = "Press keys…"
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            self.capture(event)
+            return nil   // consume the key while recording
+        }
+    }
+
+    private func capture(_ event: NSEvent) {
+        let code = Int(event.keyCode)
+        if code == kVK_Escape {
+            stopRecording()
+            return
+        }
+        if code == kVK_Delete {
+            stopRecording()
+            shortcut = nil
+            onChange?(nil)
+            return
+        }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard !modifiers.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        let characters = (event.charactersIgnoringModifiers ?? "").uppercased()
+        let display = characters.isEmpty ? "Key\(code)" : String(characters.prefix(1))
+        stopRecording()
+        let recorded = Shortcut(keyCode: code, modifiers: modifiers.rawValue, display: display)
+        shortcut = recorded
+        onChange?(recorded)
+    }
+
+    private func stopRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        updateTitle()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { stopRecording() }
+    }
+}

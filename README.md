@@ -58,9 +58,12 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
   with "Restore Size When Dragging Away" enabled it returns to its pre-snap
   frame anchored under the cursor.
 
-- **Snap all**: menu item — every open window on the current Space is moved to
-  the closest free landing zone on its screen (best-matching windows choose
-  first). Windows with no zone left stay free.
+- **Snap all**: menu item / global shortcut — every open window on the current
+  Space is moved to the closest free landing zone on its screen (best-matching
+  windows choose first). Windows with no zone left stay free.
+- **Bring to Center**: menu item / global shortcut — centers the focused window
+  exactly like a modifier-double-click on its title bar (and un-centers it if it
+  is already centered).
 
 Edge/body resize interactions use an active event tap so the native
 resize/zoom is suppressed while we drive frames; ordinary moves stay native.
@@ -77,9 +80,27 @@ Access" on recent macOS). The build script signs with a local development
 certificate (`Scripts/dev-cert/`, created once) so the permission survives
 rebuilds; without it the signature is ad-hoc and the grant resets per build.
 
-Menu settings: drag modifier, restore / zone-map toggles, gap, edge trigger
-width, snap-all, launch at login. Fill-screen at the menu bar and snapping to
-screen sides are always enabled.
+## Menu and settings
+
+The menu bar item contains:
+
+- **Snapping Active** (checkbox) — unchecking temporarily disables snapping.
+  With no accessibility permission the item becomes a "Grant Permission" action.
+- **Snap All Windows to Nearest Zone** — shows its global shortcut (default
+  ⌃⌥⇧⌘S).
+- **Bring to Center** — shows its global shortcut (default ⌃⌥⇧⌘T).
+- **Settings…** (⌘,) — opens the settings window, always centered on screen.
+- **Quit Snapping** (⌘Q).
+
+Settings window options (each with a tooltip): launch at login, drag modifier,
+restore size when dragging away, show zone map while dragging, gap, edge trigger
+width, and the two global shortcuts (click a shortcut button, then press the new
+combination; Esc cancels, Delete clears).
+
+Fill-screen at the menu bar and snapping to screen sides are always enabled.
+
+The app icon is `Resources/AppIcon-1024.png` (built into `AppIcon.icns`); the
+menu-bar symbol is unchanged.
 
 ## Layout
 
@@ -93,10 +114,11 @@ screen sides are always enabled.
 | `ZoneMapOverlay.swift` | full-screen faint zone map |
 | `WindowSystem.swift` | CGWindowList discovery + AX frame control |
 | `Settings.swift` | preferences |
+| `SettingsWindow.swift` | settings window + shortcut recorder |
+| `HotKeys.swift` | global Carbon hot keys |
 | `Geometry.swift` | CG ↔ AppKit coordinate conversion |
 
 ## Roadmap
 
-- Deformable landing zones that follow resized tile edges
-- Per-display gap overrides, keyboard shortcuts
+- Per-display gap overrides
 - Window layout management across Spaces
