@@ -4,7 +4,7 @@ A macOS window-snapping and layout-management app. Hold a modifier of your
 choice while dragging any window: a translucent preview shows the region the
 window will snap to, updating live as you drag. Release to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon).
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.0.
 
 ## Mechanics
 

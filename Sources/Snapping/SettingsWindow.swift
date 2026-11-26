@@ -19,9 +19,10 @@ final class SettingsWindow {
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// Renders the settings window's content to a PNG (used for UI checks).
+    /// Renders the settings window (including its title bar) to a PNG.
     func snapshot(to path: String) {
-        guard let window, let view = window.contentView,
+        guard let window else { return }
+        guard let view = window.contentView?.superview ?? window.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         let size = view.bounds.size
@@ -157,6 +158,18 @@ final class SettingsWindow {
                               defer: false)
         window.title = "Snapping Settings"
         window.isReleasedWhenClosed = false
+
+        // Version, right-aligned and gray, in the title bar.
+        let versionLabel = NSTextField(labelWithString: "v\(AppInfo.version)")
+        versionLabel.textColor = .secondaryLabelColor
+        versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        versionLabel.alignment = .right
+        versionLabel.frame = NSRect(x: 0, y: 0, width: 56, height: 16)
+        let versionAccessory = NSTitlebarAccessoryViewController()
+        versionAccessory.view = versionLabel
+        versionAccessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(versionAccessory)
+
         window.contentView?.addSubview(grid)
         if let content = window.contentView {
             NSLayoutConstraint.activate([
