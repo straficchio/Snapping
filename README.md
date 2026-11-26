@@ -46,7 +46,7 @@ Requires macOS 13+. Lives in the menu bar (grid icon).
   one becomes free at the dragged window's original position and size, and the
   free one takes the region.
 - **Center**: modifier-double-click any window's title bar — tiled or free, it
-  is enlarged to 70% of the screen (keeping the screen's proportions), centered
+  is enlarged to 80% of the screen (keeping the screen's proportions), centered
   on the work area and brought to the front. Double-click again undoes the
   centering: the window returns to the exact position and size it had just
   before (its tile, or its free frame).

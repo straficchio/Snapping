@@ -127,5 +127,5 @@ final class Settings {
 
     /// Size of a centered window as a fraction of the screen, keeping the
     /// screen's own proportions.
-    let centerFraction: CGFloat = 0.70
+    let centerFraction: CGFloat = 0.80
 }
