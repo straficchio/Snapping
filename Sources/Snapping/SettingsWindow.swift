@@ -8,6 +8,8 @@ final class SettingsWindow {
     private var window: NSWindow?
     /// Called after a shortcut changes so global hot keys can be re-registered.
     var shortcutsChanged: (() -> Void)?
+    /// Called when a shortcut recorder starts/stops capturing keys.
+    var recordingChanged: ((Bool) -> Void)?
 
     func show() {
         if window == nil { window = makeWindow() }
@@ -100,6 +102,7 @@ final class SettingsWindow {
             self?.settings.snapAllShortcut = shortcut
             self?.shortcutsChanged?()
         }
+        snapAll.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
         addRow(grid, "Snap All Windows Shortcut",
                tooltip: "Global shortcut that snaps every open window to its nearest zone.",
                control: snapAll)
@@ -110,6 +113,7 @@ final class SettingsWindow {
             self?.settings.bringToCenterShortcut = shortcut
             self?.shortcutsChanged?()
         }
+        bring.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
         addRow(grid, "Bring to Center Shortcut",
                tooltip: "Global shortcut that centers (or un-centers) the focused window.",
                control: bring)
@@ -199,6 +203,8 @@ final class ShortcutRecorder: NSButton {
         didSet { updateTitle() }
     }
     var onChange: ((Shortcut?) -> Void)?
+    /// True while capturing keys (used to suspend global hot keys).
+    var onRecordingChanged: ((Bool) -> Void)?
 
     private var monitor: Any?
 
@@ -222,6 +228,7 @@ final class ShortcutRecorder: NSButton {
     @objc private func beginRecording() {
         guard monitor == nil else { return }
         title = "Press keys…"
+        onRecordingChanged?(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             self.capture(event)
@@ -255,9 +262,11 @@ final class ShortcutRecorder: NSButton {
     }
 
     private func stopRecording() {
+        let wasRecording = monitor != nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         updateTitle()
+        if wasRecording { onRecordingChanged?(false) }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

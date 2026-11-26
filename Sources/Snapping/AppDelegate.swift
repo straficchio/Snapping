@@ -23,6 +23,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
+        settingsWindow.recordingChanged = { [weak self] recording in
+            if recording {
+                HotKeyCenter.shared.unregister(id: 1)
+                HotKeyCenter.shared.unregister(id: 2)
+            } else {
+                // Re-register after capture (also picks up the new shortcut).
+                // Deferred so the recorder can finish its own callback.
+                DispatchQueue.main.async { self?.registerHotKeys() }
+            }
+        }
 
         promptForAccessibilityIfNeeded()
         snapLog("launch, AXIsProcessTrusted=\(AXIsProcessTrusted()), snapping=\(settings.snappingEnabled)")
