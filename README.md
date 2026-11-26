@@ -1,0 +1,84 @@
+# Snapping
+
+A macOS window-snapping and layout-management app. Hold a modifier of your
+choice while dragging any window: a translucent preview shows the region the
+window will snap to, updating live as you drag. Release to snap.
+
+Requires macOS 13+. Lives in the menu bar (grid icon).
+
+## Mechanics
+
+- **Drag modifier** (default ⌃, configurable): windows only snap while it is
+  held. Releasing it mid-drag cancels the preview.
+- **Zone map**: while dragging, all 18 snap targets are drawn as faint outlines
+  (widths ⅓ / ½ / ⅔ × left/right × top-half/bottom-half/full-height), with the
+  active target highlighted by a translucent preview.
+- **Selection** is a pure function of the cursor position: distance from a side
+  edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
+  cursor in the top/bottom 35% picks top/bottom half, middle gives full height.
+  Same position always gives the same zone.
+- **Menu bar / top 50 pt** → fill screen (not native fullscreen).
+- **Hover an already-snapped window's edge band** → split its region in two
+  (quarters); the neighbor takes the complement.
+- **Gaps**: full gap at screen edges; each window leaves half a gap at shared
+  internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
+
+### Window interactions (modifier held)
+
+- **Constrained resize**: drag a shared edge (or corner) between tiled windows —
+  the grid line(s) move and every window touching them resizes live, respecting
+  minimum sizes. Presses in the gap seam work too. Releasing the modifier
+  mid-drag reverts.
+- **Swap**: drag a tiled window onto another tiled window's interior — they
+  exchange regions on release.
+- **Takeover**: drag a free window onto a tiled window's interior — the tiled
+  one becomes free at the dragged window's original position and size, and the
+  free one takes the region.
+- **Center**: modifier-double-click any window's title bar — tiled or free, it
+  sits at its free size, centered on the screen. Double-click again restores
+  the exact original position and size.
+- **Center resize**: drag an edge of a centered window — it resizes about its
+  fixed center.
+- **Edge snap-resize**: drag an edge of a free window — the dragged edge follows
+  the corresponding edge of the highlighted landing zone, live.
+- **Drag away**: dragging a snapped window without the modifier detaches it;
+  with "Restore Size When Dragging Away" enabled it returns to its pre-snap
+  frame anchored under the cursor.
+
+Edge/body resize interactions use an active event tap so the native
+resize/zoom is suppressed while we drive frames; ordinary moves stay native.
+
+## Build & run
+
+```sh
+./Scripts/make_app.sh     # swift build -c release + assemble .build/Snapping.app
+open .build/Snapping.app
+```
+
+On first launch, grant the accessibility permission ("Device Control and Data
+Access" on recent macOS). The build script signs with a local development
+certificate (`Scripts/dev-cert/`, created once) so the permission survives
+rebuilds; without it the signature is ad-hoc and the grant resets per build.
+
+Menu settings: drag modifier, side-tile / top-fill / restore / zone-map
+toggles, gap, edge trigger width, launch at login.
+
+## Layout
+
+| File | Role |
+|---|---|
+| `EventTap.swift` | active session CGEventTap, event swallowing |
+| `DragProcessor.swift` | modifier-drag / resize / double-click state machine |
+| `Zones.swift` | zone geometry and cursor-based selection |
+| `SnapLayout.swift` | tiled/centered window registry |
+| `PreviewHUD.swift` | active-target preview panel |
+| `ZoneMapOverlay.swift` | full-screen faint zone map |
+| `WindowSystem.swift` | CGWindowList discovery + AX frame control |
+| `Settings.swift` | preferences |
+| `Geometry.swift` | CG ↔ AppKit coordinate conversion |
+
+## Roadmap
+
+- Deformable landing zones that follow resized tile edges
+- Per-display gap overrides, keyboard shortcuts
+- Window layout management across Spaces

@@ -1,0 +1,646 @@
+import AppKit
+
+/// The modifier-interaction state machine.
+///
+/// Body drag (native move passes through):
+///   modifier held → zone preview; release on a zone → snap / split / swap /
+///   takeover. Modifier released mid-drag → cancel; tiled window dragged
+///   without modifier → restore pre-snap frame under the cursor (if enabled).
+///
+/// Edge drag (native resize suppressed, we drive frames live via AX):
+///   tiled window    → constrained resize: the shared grid line(s) move and
+///                     every window touching them resizes. Corners move two
+///                     lines at once.
+///   centered window → resize about a fixed center.
+///   free window     → the dragged edge(s) follow the highlighted zone's edges.
+///
+/// Modifier-double-click on a title bar:
+///   tiled or free → free size, centered on screen.
+///   centered      → restore the exact original position and size.
+final class DragProcessor {
+    enum Edge: Hashable {
+        case left, right, top, bottom
+        var isHorizontal: Bool { self == .left || self == .right }
+    }
+
+    private enum Mode {
+        case idle
+        case body
+        case constrainedResize(edges: [Edge], startFrames: [CGWindowID: CGRect],
+                               neighborsByEdge: [Edge: [CGWindowID]],
+                               startMouse: CGPoint, work: CGRect)
+        case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
+        case zoneEdgeResize(edges: [Edge], startFrame: CGRect)
+    }
+
+    private let settings = Settings.shared
+    private let windows = WindowSystem()
+    private let layout = SnapLayout()
+    private let hud = PreviewHUD()
+    private let zoneMap = ZoneMapOverlay()
+    // One tap instance for the lifetime of the processor: the tap callback
+    // holds an unretained pointer to it, so it must never be deallocated
+    // while a mach-port callback could still be in flight.
+    private lazy var tap: EventTap = EventTap { [weak self] type, event in
+        self?.handle(type: type, event: event) ?? false
+    }
+
+    // Per-drag state
+    private var target: WindowInfo?
+    private var targetAX: AXUIElement?
+    private var startLocation: CGPoint = .zero
+    private var dragActive = false
+    private var restoredThisDrag = false
+    private var candidate: SnapCandidate?
+    private var mode: Mode = .idle
+    private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
+
+    private let dragStartDistance: CGFloat = 4
+
+    func start() -> Bool {
+        tap.start()
+    }
+
+    var isRunning: Bool { tap.isRunning }
+
+    // MARK: Events
+
+    private var sawFirstEvent = false
+
+    private func handle(type: CGEventType, event: CGEvent) -> Bool {
+        if !sawFirstEvent {
+            sawFirstEvent = true
+            snapLog("first event received (type \(type.rawValue)) — tap is delivering")
+        }
+        let location = event.location
+        let flags = event.flags
+        switch type {
+        case .leftMouseDown:
+            return mouseDown(at: location, flags: flags)
+        case .leftMouseDragged:
+            return mouseDragged(to: location, flags: flags)
+        case .leftMouseUp:
+            return mouseUp(at: location, flags: flags)
+        case .flagsChanged:
+            flagsChanged(flags: flags)
+            return false
+        default:
+            return false
+        }
+    }
+
+    // MARK: Mouse down
+
+    private func mouseDown(at location: CGPoint, flags: CGEventFlags) -> Bool {
+        target = windows.window(at: location)
+        targetAX = nil
+        startLocation = location
+        dragActive = false
+        restoredThisDrag = false
+        candidate = nil
+        mode = .idle
+        if target != nil {
+            layout.prune(liveIDs: windows.onScreenWindowIDs())
+        }
+        snapLog("mouseDown at (\(Int(location.x)), \(Int(location.y))) target=\(target.map { "\($0.ownerName)#\($0.windowID)" } ?? "nil")")
+
+        let modifierHeld = settings.modifier.isHeld(in: flags)
+
+        // Modifier-double-click on a title bar.
+        let now = ProcessInfo.processInfo.systemUptime
+        if modifierHeld, let target,
+           let last = lastClick,
+           now - last.time < 0.5,
+           hypot(location.x - last.point.x, location.y - last.point.y) < 5,
+           last.windowID == target.windowID,
+           location.y - target.frame.minY <= settings.titleBarBand {
+            if let entry = layout.entries[target.windowID], entry.placement == .centered {
+                restoreExact(entry)
+            } else if let entry = layout.entries[target.windowID] {
+                centerWindow(entry)
+            } else {
+                centerFreeWindow(target)
+            }
+            lastClick = nil
+            return true   // swallow: suppress the native double-click zoom
+        }
+        lastClick = (now, location, target?.windowID)
+
+        // Modifier pressed on (or near) a window edge → a resize mode.
+        if modifierHeld {
+            var edges = target.map { edgeHits(in: $0.frame, at: location, band: settings.edgeBand) } ?? []
+            if edges.isEmpty, let (info, nearEdges) = nearestResizeTarget(at: location) {
+                // The point fell in a gap seam between tiles or just outside a
+                // frame: adopt the nearest window edge instead.
+                target = info
+                targetAX = nil
+                edges = nearEdges
+            }
+            if let target, !edges.isEmpty {
+                let live = axElement(for: target).flatMap { windows.frame(of: $0) } ?? target.frame
+                let work = workArea(around: live)
+                if let entry = layout.entries[target.windowID] {
+                    if entry.placement == .tiled {
+                        var neighborsByEdge: [Edge: [CGWindowID]] = [:]
+                        var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
+                        for edge in edges {
+                            let neighbors = sharedEdgeNeighbors(of: entry, edge: edge, liveFrame: live)
+                            neighborsByEdge[edge] = neighbors
+                            for id in neighbors {
+                                if startFrames[id] == nil, let e = layout.entries[id] {
+                                    startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
+                                        .flatMap { windows.frame(of: $0) } ?? e.frame
+                                }
+                            }
+                        }
+                        mode = .constrainedResize(edges: edges, startFrames: startFrames,
+                                                  neighborsByEdge: neighborsByEdge,
+                                                  startMouse: location, work: work)
+                        snapLog("constrainedResize \(edges) neighbors=\(neighborsByEdge)")
+                    } else {
+                        mode = .centerResize(edges: edges, startFrame: live, startMouse: location, work: work)
+                        snapLog("centerResize \(edges)")
+                    }
+                } else {
+                    mode = .zoneEdgeResize(edges: edges, startFrame: live)
+                    snapLog("zoneEdgeResize \(edges)")
+                }
+                dragActive = true
+                hud.hide()
+                zoneMap.hide()
+                return true   // swallow: suppress the native edge resize
+            }
+        }
+
+        mode = .body
+        return false
+    }
+
+    // MARK: Drag
+
+    private func mouseDragged(to location: CGPoint, flags: CGEventFlags) -> Bool {
+        guard let target else { return false }
+        switch mode {
+        case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let startMouse, let work):
+            var deltas: [Edge: CGFloat] = [:]
+            for edge in edges {
+                let raw = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
+                deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
+                                                  neighbors: neighborsByEdge[edge] ?? [],
+                                                  work: work, raw: raw)
+            }
+            for (id, f) in startFrames {
+                var r = f
+                for edge in edges {
+                    let primary = id == target.windowID
+                    let neighbor = neighborsByEdge[edge]?.contains(id) ?? false
+                    if primary || neighbor {
+                        r = adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: primary)
+                    }
+                }
+                applyFrame(id: id, frame: r)
+            }
+            return true
+
+        case .centerResize(let edges, let startFrame, let startMouse, let work):
+            let c = CGPoint(x: startFrame.midX, y: startFrame.midY)
+            var size = startFrame.size
+            for edge in edges {
+                let d = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
+                if edge.isHorizontal {
+                    let proposed = edge == .right ? startFrame.width + 2 * d : startFrame.width - 2 * d
+                    let limit = 2 * min(c.x - work.minX, work.maxX - c.x)
+                    size.width = min(max(proposed, settings.minWindowWidth), limit)
+                } else {
+                    let proposed = edge == .bottom ? startFrame.height + 2 * d : startFrame.height - 2 * d
+                    let limit = 2 * min(c.y - work.minY, work.maxY - c.y)
+                    size.height = min(max(proposed, settings.minWindowHeight), limit)
+                }
+            }
+            let frame = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+            applyFrame(id: target.windowID, frame: frame)
+            return true
+
+        case .zoneEdgeResize(let edges, let startFrame):
+            if let zone = Zones.zoneOnly(at: location, settings: settings) {
+                var frame = startFrame
+                for edge in edges {
+                    frame = alignedFrame(frame, edge: edge, zone: zone.frame)
+                }
+                applyFrame(id: target.windowID, frame: frame)
+                if zone != candidate {
+                    candidate = zone
+                    hud.show(frame: zone.frame, belowWindowID: target.windowID, animated: true)
+                    Haptics.levelChange()
+                }
+                if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
+                    zoneMap.show(on: screen, belowWindowID: target.windowID)
+                }
+            }
+            return true
+
+        case .body:
+            if !dragActive {
+                let dx = location.x - startLocation.x
+                let dy = location.y - startLocation.y
+                guard dx * dx + dy * dy > dragStartDistance * dragStartDistance else { return false }
+                dragActive = true
+            }
+            if settings.modifier.isHeld(in: flags) {
+                let next = Zones.candidate(at: location, draggedID: target.windowID,
+                                           draggedTiled: layout.isTiled(target.windowID),
+                                           layout: layout, settings: settings)
+                if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
+                    zoneMap.show(on: screen, belowWindowID: target.windowID)
+                }
+                if next != candidate {
+                    snapLog("candidate \(next.map { "\($0.kind) \($0.frame)" } ?? "nil") at (\(Int(location.x)), \(Int(location.y)))")
+                    candidate = next
+                    if let next {
+                        hud.show(frame: next.frame, belowWindowID: target.windowID, animated: true)
+                        Haptics.levelChange()
+                    } else {
+                        hud.hide()
+                    }
+                }
+            } else {
+                clearCandidate()
+                zoneMap.hide()
+                // Dragging a snapped window without the modifier detaches it:
+                // restore the pre-snap frame under the cursor if the option is
+                // enabled, otherwise just become free at the current frame.
+                if !restoredThisDrag, layout.entries[target.windowID] != nil {
+                    if settings.restoreOnUnsnap {
+                        restoreOriginalFrame(at: location)
+                    } else {
+                        layout.remove(target.windowID)
+                    }
+                    restoredThisDrag = true
+                }
+            }
+            return false
+
+        case .idle:
+            return false
+        }
+    }
+
+    private func flagsChanged(flags: CGEventFlags) {
+        guard !settings.modifier.isHeld(in: flags) else { return }
+        switch mode {
+        case .constrainedResize(_, let startFrames, _, _, _):
+            for (id, f) in startFrames { applyFrame(id: id, frame: f) }
+            mode = .idle
+            clearCandidate()
+            zoneMap.hide()
+        case .centerResize(_, let startFrame, _, _), .zoneEdgeResize(_, let startFrame):
+            if let target { applyFrame(id: target.windowID, frame: startFrame) }
+            mode = .idle
+            clearCandidate()
+            zoneMap.hide()
+        case .body:
+            if dragActive {
+                clearCandidate()
+                zoneMap.hide()
+            }
+        case .idle:
+            break
+        }
+    }
+
+    // MARK: Mouse up
+
+    private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
+        switch mode {
+        case .constrainedResize, .centerResize, .zoneEdgeResize:
+            Haptics.levelChange()
+            resetDrag()
+            return true
+        case .idle:
+            resetDrag()
+            return false
+        case .body:
+            break
+        }
+        defer { resetDrag() }
+        guard let target,
+              settings.modifier.isHeld(in: flags),
+              let candidate,
+              let ax = axElement(for: target)
+        else {
+            snapLog("mouseUp no-commit (target=\(target != nil) modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil))")
+            return false
+        }
+        snapLog("commit \(candidate.kind) -> \(candidate.frame)")
+
+        switch candidate.kind {
+        case .swap(let otherID):
+            swapWindows(target, ax: ax, otherID: otherID)
+        case .takeover(let otherID):
+            takeover(target, ax: ax, otherID: otherID)
+        default:
+            let applied = windows.setFrame(ax, to: candidate.frame)
+            if !applied {
+                windows.invalidate(windowID: target.windowID)
+                if let retry = axElement(for: target) {
+                    windows.setFrame(retry, to: candidate.frame)
+                }
+            }
+            if let neighborID = candidate.neighborID,
+               let neighborFrame = candidate.neighborFrame,
+               let entry = layout.entries[neighborID],
+               let neighborAX = windows.axElement(pid: entry.pid, windowID: neighborID) {
+                if windows.setFrame(neighborAX, to: neighborFrame) {
+                    layout.updateFrame(neighborID, frame: neighborFrame)
+                } else {
+                    layout.remove(neighborID)
+                }
+            }
+            let original = layout.entries[target.windowID]?.originalFrame ?? target.frame
+            let screenID = Geometry.screen(containing: location).map(Geometry.screenNumber(of:)) ?? 0
+            layout.register(SnapEntry(
+                pid: target.pid,
+                windowID: target.windowID,
+                frame: candidate.frame,
+                originalFrame: original,
+                screenID: screenID
+            ))
+        }
+        Haptics.levelChange()
+        return false
+    }
+
+    // MARK: Commit actions
+
+    private func swapWindows(_ target: WindowInfo, ax: AXUIElement, otherID: CGWindowID) {
+        guard let a = layout.entries[target.windowID],
+              let b = layout.entries[otherID],
+              let bAX = windows.axElement(pid: b.pid, windowID: otherID)
+        else { return }
+        windows.setFrame(ax, to: b.frame)
+        windows.setFrame(bAX, to: a.frame)
+        layout.updateFrame(target.windowID, frame: b.frame)
+        layout.updateFrame(otherID, frame: a.frame)
+    }
+
+    /// The tiled window becomes free and takes the exact position and size the
+    /// dragged (free) window had at the start of the drag; the dragged window
+    /// takes the tiled region.
+    private func takeover(_ target: WindowInfo, ax: AXUIElement, otherID: CGWindowID) {
+        guard let b = layout.entries[otherID],
+              let bAX = windows.axElement(pid: b.pid, windowID: otherID)
+        else { return }
+        windows.setFrame(bAX, to: target.frame)
+        layout.remove(otherID)
+        windows.setFrame(ax, to: b.frame)
+        layout.register(SnapEntry(pid: target.pid, windowID: target.windowID,
+                                  frame: b.frame, originalFrame: target.frame,
+                                  screenID: b.screenID))
+    }
+
+    private func centerWindow(_ entry: SnapEntry) {
+        let work = workArea(around: entry.frame)
+        let size = entry.originalFrame.size
+        let frame = CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
+                           width: size.width, height: size.height)
+        if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
+            windows.setFrame(ax, to: frame)
+        }
+        var updated = entry
+        updated.frame = frame
+        updated.placement = .centered
+        layout.register(updated)
+        Haptics.levelChange()
+        snapLog("centered #\(entry.windowID) at \(frame)")
+    }
+
+    private func centerFreeWindow(_ info: WindowInfo) {
+        let work = workArea(around: info.frame)
+        let size = info.frame.size
+        let frame = CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
+                           width: size.width, height: size.height)
+        if let ax = axElement(for: info) {
+            windows.setFrame(ax, to: frame)
+        }
+        let screenID = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY))
+            .map(Geometry.screenNumber(of:)) ?? 0
+        layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
+                                  frame: frame, originalFrame: info.frame,
+                                  screenID: screenID, placement: .centered))
+        Haptics.levelChange()
+        snapLog("centered free #\(info.windowID) at \(frame)")
+    }
+
+    /// Double-click on a centered window: exact original position and size,
+    /// regardless of the restore-on-drag-away preference.
+    private func restoreExact(_ entry: SnapEntry) {
+        if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
+            windows.setFrame(ax, to: entry.originalFrame)
+        }
+        layout.remove(entry.windowID)
+        Haptics.levelChange()
+        snapLog("restored exact #\(entry.windowID) at \(entry.originalFrame)")
+    }
+
+    // MARK: Resize helpers
+
+    /// Edges whose hot zone contains the point: at most one horizontal and one
+    /// vertical (a corner press yields both).
+    private func edgeHits(in frame: CGRect, at p: CGPoint, band: CGFloat) -> [Edge] {
+        var edges: [Edge] = []
+        let horizontal: [(Edge, CGFloat)] = [
+            (.left, abs(p.x - frame.minX)),
+            (.right, abs(p.x - frame.maxX)),
+        ]
+        let vertical: [(Edge, CGFloat)] = [
+            (.top, abs(p.y - frame.minY)),
+            (.bottom, abs(p.y - frame.maxY)),
+        ]
+        if p.y >= frame.minY - band && p.y <= frame.maxY + band,
+           let (e, d) = horizontal.min(by: { $0.1 < $1.1 }), d <= band {
+            edges.append(e)
+        }
+        if p.x >= frame.minX - band && p.x <= frame.maxX + band,
+           let (e, d) = vertical.min(by: { $0.1 < $1.1 }), d <= band {
+            edges.append(e)
+        }
+        return edges
+    }
+
+    /// Fallback for presses in gap seams or just outside frames: nearest
+    /// window edge within an expanded band.
+    private func nearestResizeTarget(at p: CGPoint) -> (WindowInfo, [Edge])? {
+        let band = settings.edgeBand + max(settings.gap, 6)
+        var best: (WindowInfo, [Edge], CGFloat)?
+        for info in windows.allWindows() {
+            let edges = edgeHits(in: info.frame, at: p, band: band)
+            guard !edges.isEmpty else { continue }
+            let d = edges.map { edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude
+            if best == nil || d < best!.2 { best = (info, edges, d) }
+        }
+        return best.map { ($0.0, $0.1) }
+    }
+
+    private func edgeDistance(_ f: CGRect, edge: Edge, p: CGPoint) -> CGFloat {
+        switch edge {
+        case .left: return abs(p.x - f.minX)
+        case .right: return abs(p.x - f.maxX)
+        case .top: return abs(p.y - f.minY)
+        case .bottom: return abs(p.y - f.maxY)
+        }
+    }
+
+    private func sharedEdgeNeighbors(of entry: SnapEntry, edge: Edge, liveFrame f: CGRect) -> [CGWindowID] {
+        let g = settings.gap
+        // Apps can clamp applied frames by a few points, so accept a seam of
+        // roughly one gap rather than demanding pixel-exact contact.
+        let tol = max(4, g / 2 + 2)
+        return layout.entries(on: entry.screenID)
+            .filter { $0.windowID != entry.windowID }
+            .filter { other in
+                let o = other.frame
+                let seam: CGFloat
+                let overlaps: Bool
+                switch edge {
+                case .right:
+                    seam = o.minX - f.maxX
+                    overlaps = o.minY < f.maxY && o.maxY > f.minY
+                case .left:
+                    seam = f.minX - o.maxX
+                    overlaps = o.minY < f.maxY && o.maxY > f.minY
+                case .top:
+                    seam = f.minY - o.maxY
+                    overlaps = o.minX < f.maxX && o.maxX > f.minX
+                case .bottom:
+                    seam = o.minY - f.maxY
+                    overlaps = o.minX < f.maxX && o.maxX > f.minX
+                }
+                return overlaps && seam >= -2 && seam <= g + tol
+            }
+            .map { $0.windowID }
+    }
+
+    private func clampedResizeDelta(edge: Edge, startFrames: [CGWindowID: CGRect],
+                                    neighbors: [CGWindowID], work: CGRect, raw: CGFloat) -> CGFloat {
+        guard let target, let a = startFrames[target.windowID] else { return 0 }
+        let minW = settings.minWindowWidth
+        let minH = settings.minWindowHeight
+        let lo: CGFloat
+        let hi: CGFloat
+        switch edge {
+        case .right:
+            lo = minW - a.width
+            hi = min(neighbors.compactMap { id in startFrames[id].map { $0.width - minW } }.min() ?? .greatestFiniteMagnitude,
+                     work.maxX - a.maxX)
+        case .left:
+            hi = a.width - minW
+            lo = max(neighbors.compactMap { id in startFrames[id].map { minW - $0.width } }.max() ?? -.greatestFiniteMagnitude,
+                     work.minX - a.minX)
+        case .top:
+            hi = a.height - minH
+            lo = max(neighbors.compactMap { id in startFrames[id].map { minH - $0.height } }.max() ?? -.greatestFiniteMagnitude,
+                     work.minY - a.minY)
+        case .bottom:
+            lo = minH - a.height
+            hi = min(neighbors.compactMap { id in startFrames[id].map { $0.height - minH } }.min() ?? .greatestFiniteMagnitude,
+                     work.maxY - a.maxY)
+        }
+        return min(max(raw, lo), hi)
+    }
+
+    /// Move the shared grid line by `delta`. The primary window's dragged edge
+    /// moves; each neighbor's opposite edge moves with it.
+    private func adjustedFrame(_ f: CGRect, edge: Edge, delta: CGFloat, primary: Bool) -> CGRect {
+        var r = f
+        switch (edge, primary) {
+        case (.right, true), (.left, false):
+            r.size.width += delta
+        case (.left, true), (.right, false):
+            r.origin.x += delta
+            r.size.width -= delta
+        case (.bottom, true), (.top, false):
+            r.size.height += delta
+        case (.top, true), (.bottom, false):
+            r.origin.y += delta
+            r.size.height -= delta
+        }
+        return r
+    }
+
+    /// Free-window edge resize: pin the dragged edge to the zone's matching
+    /// edge, keep the opposite edge fixed, respect the minimum size.
+    private func alignedFrame(_ f: CGRect, edge: Edge, zone: CGRect) -> CGRect {
+        var r = f
+        switch edge {
+        case .right:
+            r.size.width = max(zone.maxX, f.minX + settings.minWindowWidth) - f.minX
+        case .left:
+            let minX = min(zone.minX, f.maxX - settings.minWindowWidth)
+            r.origin.x = minX
+            r.size.width = f.maxX - minX
+        case .bottom:
+            r.size.height = max(zone.maxY, f.minY + settings.minWindowHeight) - f.minY
+        case .top:
+            let minY = min(zone.minY, f.maxY - settings.minWindowHeight)
+            r.origin.y = minY
+            r.size.height = f.maxY - minY
+        }
+        return r
+    }
+
+    // MARK: Helpers
+
+    private func applyFrame(id: CGWindowID, frame: CGRect) {
+        let pid = layout.entries[id]?.pid ?? target?.pid
+        guard let pid, let ax = windows.axElement(pid: pid, windowID: id) else { return }
+        windows.setFrame(ax, to: frame)
+        layout.updateFrame(id, frame: frame)
+    }
+
+    private func workArea(around frame: CGRect) -> CGRect {
+        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
+        guard let screen else { return frame }
+        return Geometry.toCG(screen.visibleFrame).insetBy(dx: settings.gap, dy: settings.gap)
+    }
+
+    private func axElement(for info: WindowInfo) -> AXUIElement? {
+        if let targetAX { return targetAX }
+        let ax = windows.axElement(pid: info.pid, windowID: info.windowID)
+        targetAX = ax
+        return ax
+    }
+
+    private func clearCandidate() {
+        candidate = nil
+        hud.hide()
+    }
+
+    private func resetDrag() {
+        target = nil
+        targetAX = nil
+        dragActive = false
+        restoredThisDrag = false
+        candidate = nil
+        mode = .idle
+        hud.hide()
+        zoneMap.hide()
+    }
+
+    /// Restore the pre-snap size, anchored proportionally under the cursor so
+    /// the window doesn't jump away from the hand.
+    private func restoreOriginalFrame(at location: CGPoint) {
+        guard let target,
+              let entry = layout.entries[target.windowID],
+              let ax = axElement(for: target)
+        else { return }
+        let live = windows.frame(of: ax) ?? target.frame
+        let original = entry.originalFrame
+        guard live.width > 0, live.height > 0 else { return }
+        let relX = min(max((location.x - live.minX) / live.width, 0), 1)
+        let relY = min(max((location.y - live.minY) / live.height, 0), 1)
+        let origin = CGPoint(x: location.x - relX * original.width,
+                             y: location.y - relY * original.height)
+        windows.setFrame(ax, to: CGRect(origin: origin, size: original.size))
+        layout.remove(target.windowID)
+    }
+}

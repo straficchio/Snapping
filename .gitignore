@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+*.o
+.DS_Store
+
+# Local development signing material — never commit
+Scripts/dev-cert/
+
+# Analysis artifacts and third-party binaries, not part of the app
+*.app/
+ANALYSIS.md
+Scripts/hud_sampler.swift

@@ -1,0 +1,45 @@
+#!/bin/zsh
+# Build Snapping and assemble a runnable .app bundle.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+swift build -c release
+
+APP=.build/Snapping.app
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+
+cp .build/release/Snapping "$APP/Contents/MacOS/Snapping"
+
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>      <string>Snapping</string>
+    <key>CFBundleIdentifier</key>      <string>app.snapping.Snapping</string>
+    <key>CFBundleName</key>            <string>Snapping</string>
+    <key>CFBundleDisplayName</key>     <string>Snapping</string>
+    <key>CFBundlePackageType</key>     <string>APPL</string>
+    <key>CFBundleShortVersionString</key> <string>0.1.0</string>
+    <key>CFBundleVersion</key>         <string>1</string>
+    <key>LSMinimumSystemVersion</key>  <string>13.0</string>
+    <key>LSUIElement</key>             <true/>
+    <key>NSHighResolutionCapable</key> <true/>
+    <key>NSPrincipalClass</key>        <string>NSApplication</string>
+</dict>
+</plist>
+PLIST
+
+printf 'APPL????' > "$APP/Contents/PkgInfo"
+
+# Sign with the local dev certificate (Scripts/dev-cert) so the app keeps a
+# stable identity across rebuilds and the Device Control & Data Access
+# (Accessibility) grant survives. Falls back to ad-hoc if it's missing.
+if security find-identity -p codesigning 2>/dev/null | grep -q "Snapping Dev"; then
+    codesign --force --sign "Snapping Dev" "$APP"
+else
+    codesign --force --sign - "$APP"
+fi
+
+echo "Built $APP"
