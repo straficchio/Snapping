@@ -220,15 +220,21 @@ enum Zones {
         // must leave the other half to make a complete gap between windows.
         var xs: Set<CGFloat> = [work.minX, work.maxX]
         var ys: Set<CGFloat> = [work.minY, work.maxY]
+        // Along a seam a void ends level with the tile, so the tile's own
+        // edges are candidates too.
         for e in windows {
             xs.insert(e.frame.minX - g); xs.insert(e.frame.maxX + g)
             ys.insert(e.frame.minY - g); ys.insert(e.frame.maxY + g)
+            xs.insert(e.frame.minX); xs.insert(e.frame.maxX)
+            ys.insert(e.frame.minY); ys.insert(e.frame.maxY)
         }
         let xEdges = xs.filter { $0 >= work.minX - 0.5 && $0 <= work.maxX + 0.5 }.sorted()
         let yEdges = ys.filter { $0 >= work.minY - 0.5 && $0 <= work.maxY + 0.5 }.sorted()
 
+        // A void keeps the full gap from every tile.
+        let clearance = max(g - 0.5, 0)
         func overlapped(_ r: CGRect) -> Bool {
-            windows.contains { $0.frame.intersects(r) }
+            windows.contains { $0.frame.insetBy(dx: -clearance, dy: -clearance).intersects(r) }
         }
         // The rect must be a filler *alongside* a window: it shares a seam with
         // the window and stays within that window's extent along the seam.

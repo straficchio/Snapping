@@ -217,6 +217,60 @@ final class ZoneCandidateTests: XCTestCase {
         XCTAssertEqual(variants.count, 3)
     }
 
+    func testVoidsBesideATileThatDoesNotSpanTheWorkArea() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let g = fx.gap
+        let tile = fx.zone(width: 1, side: 0, height: 1)   // left half, top
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let beside = CGRect(x: tile.maxX + g, y: tile.minY,
+                            width: fx.work.maxX - tile.maxX - g, height: tile.height)
+        let below = CGRect(x: tile.minX, y: tile.maxY + g,
+                           width: tile.width, height: fx.work.maxY - tile.maxY - g)
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+            .sorted { $0.minX < $1.minX }
+        XCTAssertEqual(voids.count, 2)
+        assertRect(voids.first, below)
+        assertRect(voids.last, beside)
+
+        // The right two thirds would overlap the tile: the void is offered.
+        let c = candidate(fx, at: CGPoint(x: fx.work.minX + 0.60 * fx.work.width, y: tile.midY), layout: layout)
+        XCTAssertEqual(c?.kind, .void(.full))
+        assertRect(c?.frame, beside)
+    }
+
+    func testVoidsKeepTheGapFromEveryTile() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let g = fx.gap
+        let half = fx.zone(width: 1, side: 0, height: 0)      // left half
+        let quarter = fx.zone(width: 1, side: 1, height: 1)   // right half, top
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, half))
+        layout.register(fx.tile(101, quarter))
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        XCTAssertEqual(voids.count, 1)
+        assertRect(voids.first, CGRect(x: quarter.minX, y: quarter.maxY + g,
+                                       width: quarter.width, height: fx.work.maxY - quarter.maxY - g))
+        for void in voids {
+            for tile in [half, quarter] {
+                XCTAssertFalse(tile.insetBy(dx: -(g - 0.5), dy: -(g - 0.5)).intersects(void))
+            }
+        }
+    }
+
+    func testThirdsWithTheMiddleMissingLeaveOneVoid() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let left = fx.zone(width: 0, side: 0, height: 0)
+        let right = fx.zone(width: 0, side: 1, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, left))
+        layout.register(fx.tile(101, right))
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        XCTAssertEqual(voids.count, 1)
+        assertRect(voids.first, CGRect(x: left.maxX + fx.gap, y: fx.work.minY,
+                                       width: right.minX - left.maxX - 2 * fx.gap, height: fx.work.height))
+    }
+
     func testNoVoidsWithoutTilesOrWhenTheScreenIsCovered() throws {
         let fx = try ScreenFixture(settings: settings)
         let layout = SnapLayout()
