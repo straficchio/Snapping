@@ -74,6 +74,9 @@ final class DragProcessor {
     /// Windows whose app did not answer during this press; left alone until
     /// the next one.
     private var unresponsive: Set<CGWindowID> = []
+    /// The edge and empty zone highlighted by the last drag event of a
+    /// constrained resize; applied on release.
+    private var expansion: (edge: Edge, void: CGRect)?
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -173,6 +176,7 @@ final class DragProcessor {
         restoredThisDrag = false
         detachedEntry = nil
         unresponsive.removeAll()
+        expansion = nil
         candidate = nil
         mode = .idle
         if !layout.entries.isEmpty {
@@ -323,14 +327,17 @@ final class DragProcessor {
                 }
 
                 // Highlight the empty zone this edge will expand into on release.
-                var highlight: CGRect?
+                // Only one edge expands, and only when dragged outward past it.
+                expansion = nil
                 for edge in edges {
                     guard let void = emptyTargets[edge],
-                          isCursorOnEmptySide(edge, of: primary, at: location) else { continue }
-                    highlight = void
+                          isCursorOnEmptySide(edge, of: primary, at: location),
+                          ResizeGeometry.movedOutward(edge, from: startMouse, to: location,
+                                                      by: dragStartDistance) else { continue }
+                    expansion = (edge, void)
                 }
-                if let highlight {
-                    hud.show(frame: highlight, belowWindowID: target.windowID, animated: true)
+                if let expansion {
+                    hud.show(frame: expansion.void, belowWindowID: target.windowID, animated: true)
                 } else {
                     hud.hide()
                 }
@@ -477,21 +484,20 @@ final class DragProcessor {
 
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         switch mode {
-        case .constrainedResize(let edges, let startFrames, _, let emptyTargets, _, let work):
+        case .constrainedResize(_, let startFrames, _, _, _, let work):
             // Release inside empty space: expand into the highlighted zone.
-            if let target, let primary = startFrames[target.windowID] {
-                var frame = primary
-                var expanded = false
-                for edge in edges {
-                    guard let void = emptyTargets[edge],
-                          isCursorOnEmptySide(edge, of: primary, at: location) else { continue }
-                    let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
-                                                   neighbors: [], work: work,
-                                                   raw: targetEdge(void, edge) - baseEdge(primary, edge))
-                    frame = adjustedFrame(frame, edge: edge, delta: delta, primary: true)
-                    expanded = true
-                }
-                if expanded {
+            if let target, let primary = startFrames[target.windowID], let expansion {
+                // The other edge of a corner drag stays where it was dragged.
+                let current = layout.entries[target.windowID]?.frame ?? primary
+                let edge = expansion.edge
+                let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
+                                               neighbors: [], work: work,
+                                               raw: targetEdge(expansion.void, edge) - baseEdge(primary, edge))
+                let frame = ResizeGeometry.settingEdge(edge, of: current, to: baseEdge(primary, edge) + delta)
+                let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
+                    .filter { $0.windowID != target.windowID }
+                    .map(\.frame)
+                if !ResizeGeometry.covers(frame, anyOf: others) {
                     applyFrame(id: target.windowID, frame: frame)
                 }
             }
@@ -751,33 +757,9 @@ final class DragProcessor {
                                 layout: layout,
                                 visible: Geometry.toCG(screen.visibleFrame),
                                 settings: settings)
-        let g = settings.gap
         var targets: [Edge: CGRect] = [:]
         for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
-            var best: CGRect?
-            for void in voids {
-                let overlaps: Bool
-                let adjacent: Bool
-                switch edge {
-                case .bottom:
-                    overlaps = void.maxX > frame.minX && void.minX < frame.maxX
-                    adjacent = abs(void.minY - (frame.maxY + g)) <= 2
-                case .top:
-                    overlaps = void.maxX > frame.minX && void.minX < frame.maxX
-                    adjacent = abs(void.maxY - (frame.minY - g)) <= 2
-                case .left:
-                    overlaps = void.maxY > frame.minY && void.minY < frame.maxY
-                    adjacent = abs(void.maxX - (frame.minX - g)) <= 2
-                case .right:
-                    overlaps = void.maxY > frame.minY && void.minY < frame.maxY
-                    adjacent = abs(void.minX - (frame.maxX + g)) <= 2
-                }
-                guard overlaps, adjacent else { continue }
-                if best == nil || void.width * void.height > best!.width * best!.height {
-                    best = void
-                }
-            }
-            if let best { targets[edge] = best }
+            targets[edge] = ResizeGeometry.expansionTarget(edge: edge, frame: frame, voids: voids, gap: settings.gap)
         }
         return targets
     }
@@ -1047,6 +1029,7 @@ final class DragProcessor {
         restoredThisDrag = false
         detachedEntry = nil
         unresponsive.removeAll()
+        expansion = nil
         candidate = nil
         mode = .idle
         hud.hide()

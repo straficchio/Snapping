@@ -102,3 +102,65 @@ final class MagnetTests: XCTestCase {
         }
     }
 }
+
+final class ExpansionTests: XCTestCase {
+    private let store = TestDefaults()
+
+    func testAFreeEdgeExpandsIntoTheVoidBesideIt() throws {
+        let fx = try ScreenFixture(settings: store.settings)
+        let tile = fx.zone(width: 0, side: 0, height: 0)   // left third
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: store.settings)
+        let beside = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
+                            width: fx.work.maxX - tile.maxX - fx.gap, height: fx.work.height)
+        assertRect(ResizeGeometry.expansionTarget(edge: .right, frame: tile, voids: voids, gap: fx.gap), beside)
+        XCTAssertNil(ResizeGeometry.expansionTarget(edge: .left, frame: tile, voids: voids, gap: fx.gap))
+        XCTAssertNil(ResizeGeometry.expansionTarget(edge: .bottom, frame: tile, voids: voids, gap: fx.gap))
+    }
+
+    /// A larger void that only runs along part of the edge would put the
+    /// expanded window over the tile beside the rest of it.
+    func testOnlyAVoidSpanningTheWholeEdgeIsATarget() throws {
+        let fx = try ScreenFixture(settings: store.settings)
+        let tile = fx.zone(width: 0, side: 0, height: 0)    // left third, full height
+        let other = fx.zone(width: 0, side: 1, height: 1)   // right third, top half
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        layout.register(fx.tile(101, other))
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: store.settings)
+        let column = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
+                            width: other.minX - tile.maxX - 2 * fx.gap, height: fx.work.height)
+        let target = ResizeGeometry.expansionTarget(edge: .right, frame: tile, voids: voids, gap: fx.gap)
+        assertRect(target, column)
+        XCTAssertFalse(ResizeGeometry.covers(ResizeGeometry.settingEdge(.right, of: tile, to: column.maxX), anyOf: [other]))
+    }
+
+    func testOutwardMovementOnly() {
+        let start = CGPoint(x: 100, y: 100)
+        XCTAssertFalse(ResizeGeometry.movedOutward(.right, from: start, to: start, by: 4))
+        XCTAssertFalse(ResizeGeometry.movedOutward(.right, from: start, to: CGPoint(x: 104, y: 100), by: 4))
+        XCTAssertTrue(ResizeGeometry.movedOutward(.right, from: start, to: CGPoint(x: 105, y: 100), by: 4))
+        XCTAssertFalse(ResizeGeometry.movedOutward(.right, from: start, to: CGPoint(x: 90, y: 100), by: 4))
+        XCTAssertFalse(ResizeGeometry.movedOutward(.right, from: start, to: CGPoint(x: 100, y: 140), by: 4))
+        XCTAssertTrue(ResizeGeometry.movedOutward(.left, from: start, to: CGPoint(x: 90, y: 100), by: 4))
+        XCTAssertTrue(ResizeGeometry.movedOutward(.top, from: start, to: CGPoint(x: 100, y: 90), by: 4))
+        XCTAssertTrue(ResizeGeometry.movedOutward(.bottom, from: start, to: CGPoint(x: 100, y: 110), by: 4))
+        XCTAssertFalse(ResizeGeometry.movedOutward(.bottom, from: start, to: CGPoint(x: 100, y: 90), by: 4))
+    }
+
+    func testSettingOneEdgeKeepsTheOthers() {
+        let f = CGRect(x: 10, y: 20, width: 300, height: 200)
+        assertRect(ResizeGeometry.settingEdge(.right, of: f, to: 500), CGRect(x: 10, y: 20, width: 490, height: 200))
+        assertRect(ResizeGeometry.settingEdge(.left, of: f, to: 0), CGRect(x: 0, y: 20, width: 310, height: 200))
+        assertRect(ResizeGeometry.settingEdge(.bottom, of: f, to: 400), CGRect(x: 10, y: 20, width: 300, height: 380))
+        assertRect(ResizeGeometry.settingEdge(.top, of: f, to: 5), CGRect(x: 10, y: 5, width: 300, height: 215))
+    }
+
+    func testCoversIgnoresTouchingFrames() {
+        let f = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertFalse(ResizeGeometry.covers(f, anyOf: [CGRect(x: 100, y: 0, width: 100, height: 100)]))
+        XCTAssertFalse(ResizeGeometry.covers(f, anyOf: []))
+        XCTAssertTrue(ResizeGeometry.covers(f, anyOf: [CGRect(x: 90, y: 90, width: 100, height: 100)]))
+    }
+}

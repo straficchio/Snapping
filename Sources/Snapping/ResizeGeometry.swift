@@ -51,6 +51,66 @@ enum ResizeGeometry {
         return nearest
     }
 
+    /// The empty rectangle a free `edge` of `frame` can expand into: the
+    /// largest void that starts one gap beyond the edge and spans the whole
+    /// edge, so the expanded window cannot end up over a tile beside it.
+    static func expansionTarget(edge: Edge, frame: CGRect, voids: [CGRect], gap g: CGFloat) -> CGRect? {
+        let tolerance: CGFloat = 2
+        return voids.filter { void in
+            let adjacent: Bool
+            let spans: Bool
+            switch edge {
+            case .bottom:
+                adjacent = abs(void.minY - (frame.maxY + g)) <= tolerance
+                spans = void.minX <= frame.minX + tolerance && void.maxX >= frame.maxX - tolerance
+            case .top:
+                adjacent = abs(void.maxY - (frame.minY - g)) <= tolerance
+                spans = void.minX <= frame.minX + tolerance && void.maxX >= frame.maxX - tolerance
+            case .left:
+                adjacent = abs(void.maxX - (frame.minX - g)) <= tolerance
+                spans = void.minY <= frame.minY + tolerance && void.maxY >= frame.maxY - tolerance
+            case .right:
+                adjacent = abs(void.minX - (frame.maxX + g)) <= tolerance
+                spans = void.minY <= frame.minY + tolerance && void.maxY >= frame.maxY - tolerance
+            }
+            return adjacent && spans
+        }.max { $0.width * $0.height < $1.width * $1.height }
+    }
+
+    /// True once the pointer has travelled outward across `edge` by more than
+    /// `distance`. A click, or a drag inward or along the edge, does not count.
+    static func movedOutward(_ edge: Edge, from start: CGPoint, to p: CGPoint, by distance: CGFloat) -> Bool {
+        switch edge {
+        case .left:   return start.x - p.x > distance
+        case .right:  return p.x - start.x > distance
+        case .top:    return start.y - p.y > distance
+        case .bottom: return p.y - start.y > distance
+        }
+    }
+
+    /// `frame` with one edge moved to an absolute coordinate, the others fixed.
+    static func settingEdge(_ edge: Edge, of frame: CGRect, to value: CGFloat) -> CGRect {
+        var r = frame
+        switch edge {
+        case .left:
+            r.size.width = frame.maxX - value
+            r.origin.x = value
+        case .right:
+            r.size.width = value - frame.minX
+        case .top:
+            r.size.height = frame.maxY - value
+            r.origin.y = value
+        case .bottom:
+            r.size.height = value - frame.minY
+        }
+        return r
+    }
+
+    static func covers(_ frame: CGRect, anyOf others: [CGRect]) -> Bool {
+        let probe = frame.insetBy(dx: 1, dy: 1)
+        return others.contains { $0.intersects(probe) }
+    }
+
     /// Width or height of a window resized about its center. `limit` is the
     /// room the work area leaves. A window that starts outside either bound
     /// keeps its size until it is dragged back inside.
