@@ -170,22 +170,29 @@ final class WindowSystem {
 
     /// Apply a frame. Position is set twice around the size change because apps
     /// can clamp size changes and shift the origin (same trick Rectangle uses).
-    /// All three writes are always sent: a slow app that timed out still
-    /// applies them later and ends on the right frame.
+    /// All three writes are always sent, even after a failure: an app that
+    /// timed out still carries them out later and ends on the right frame.
+    /// Once one write has timed out, the rest are sent without waiting for
+    /// the app, so an app that does not answer costs one timeout, not three.
     @discardableResult
     func setFrame(_ ax: AXUIElement, to frame: CGRect) -> FrameResult {
         var origin = frame.origin
         var size = frame.size
         var errors: [AXError] = []
-        if let pv = AXValueCreate(.cgPoint, &origin) {
-            errors.append(AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv))
+        var timedOut = false
+        func write(_ attribute: String, _ value: AXValue?) {
+            guard let value else { return }
+            let error = AXUIElementSetAttributeValue(ax, attribute as CFString, value)
+            errors.append(error)
+            if error == .cannotComplete, !timedOut {
+                timedOut = true
+                AXUIElementSetMessagingTimeout(ax, 0.05)
+            }
         }
-        if let sv = AXValueCreate(.cgSize, &size) {
-            errors.append(AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, sv))
-        }
-        if let pv = AXValueCreate(.cgPoint, &origin) {
-            errors.append(AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv))
-        }
+        write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
+        write(kAXSizeAttribute, AXValueCreate(.cgSize, &size))
+        write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
+        if timedOut { AXUIElementSetMessagingTimeout(ax, 0) }   // 0: the process-wide value again
         if errors.contains(.cannotComplete) { return .unresponsive }
         if errors.contains(.invalidUIElement) { return .invalid }
         return errors.allSatisfy { $0 == .success } ? .applied : .refused
