@@ -773,11 +773,16 @@ final class DragProcessor {
     }
 
     /// Fallback for presses in gap seams or just outside frames: nearest
-    /// window edge within an expanded band.
+    /// window edge within an expanded band. Only windows in front of the
+    /// pressed one qualify: the pressed window has its own 5 pt band, and
+    /// anything behind it is covered at that point.
     private func nearestResizeTarget(at p: CGPoint, in snapshot: WindowSnapshot) -> (WindowInfo, [Edge])? {
         let band = settings.edgeBand + max(settings.gap, 6)
         var best: (WindowInfo, [Edge], CGFloat)?
-        for info in snapshot.windows where info.frame.width >= 100 && info.frame.height >= 60 {
+        for info in snapshot.windows {
+            if info.windowID == target?.windowID { break }
+            guard info.alpha >= WindowSystem.minVisibleAlpha,
+                  info.frame.width >= 100, info.frame.height >= 60 else { continue }
             let edges = edgeHits(in: info.frame, at: p, band: band)
             guard !edges.isEmpty else { continue }
             let d = edges.map { edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude
