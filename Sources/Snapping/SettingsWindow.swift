@@ -10,6 +10,8 @@ final class SettingsWindow {
     var shortcutsChanged: (() -> Void)?
     /// Called when a shortcut recorder starts/stops capturing keys.
     var recordingChanged: ((Bool) -> Void)?
+    /// Called when the drag modifier changes.
+    var modifierChanged: (() -> Void)?
 
     func show() {
         if window == nil { window = makeWindow() }
@@ -226,6 +228,7 @@ final class SettingsWindow {
         guard let raw = sender.selectedItem?.representedObject as? String,
               let modifier = DragModifier(rawValue: raw) else { return }
         settings.modifier = modifier
+        modifierChanged?()
     }
 
     @objc private func toggleRestore(_ sender: NSButton) {

@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu = menu
 
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
+        settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
         settingsWindow.recordingChanged = { [weak self] recording in
             if recording {
                 HotKeyCenter.shared.unregister(id: 1)
@@ -60,6 +61,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 self?.processor.snapAllWindows()
             }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.checkSystemTilingConflicts()
         }
 
         // If permission is granted while we're running, (re)start the tap.
@@ -124,6 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
+        let tilingItem = NSMenuItem(title: "Check macOS Tiling Settings…", action: #selector(checkTilingSettings), keyEquivalent: "")
+        tilingItem.target = self
+        menu.addItem(tilingItem)
+
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Snapping", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(quit)
@@ -164,6 +173,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func openSettings() {
         settingsWindow.show()
+    }
+
+    @objc private func checkTilingSettings() {
+        checkSystemTilingConflicts(interactive: true)
+    }
+
+    /// macOS window tiling overlaps with Snapping's drag gesture. Warn when one
+    /// of its switches is on: edge-drag tiling always, and the Option
+    /// accelerator when the drag modifier involves Option.
+    private func checkSystemTilingConflicts(interactive: Bool = false) {
+        var conflicts: [String] = []
+        if SystemTiling.edgeDragTilingEnabled {
+            conflicts.append("• “Drag windows to left or right edge of screen to tile”")
+        }
+        if settings.modifier.includesOption, SystemTiling.optionAcceleratorEnabled {
+            conflicts.append("• “Hold option key while dragging windows to tile”")
+        }
+
+        guard !conflicts.isEmpty else {
+            guard interactive else { return }
+            let ok = NSAlert()
+            ok.messageText = "No conflicts"
+            ok.informativeText = "macOS window tiling is off, or does not overlap with Snapping's drag modifier."
+            NSApp.activate(ignoringOtherApps: true)
+            ok.runModal()
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Turn off macOS window tiling"
+        alert.informativeText = """
+        macOS window tiling overlaps with Snapping and can fight it. Turn off:
+
+        \(conflicts.joined(separator: "\n"))
+
+        in System Settings → Desktop & Dock → Windows.
+        """
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Desktop-Settings.extension")!)
+        }
     }
 
     @objc private func grantAccessibility() {

@@ -8,11 +8,12 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.0.
 
 ## Mechanics
 
-- **Drag modifier** (default ⌃, configurable): windows only snap while it is
-  held. Releasing it mid-drag cancels the preview.
-- **Zone map**: while dragging, all 18 snap targets are drawn as faint outlines
-  (widths ⅓ / ½ / ⅔ × left/right × top-half/bottom-half/full-height), with the
-  active target highlighted by a translucent preview.
+- **Drag modifier** (default ⌘ Command, configurable): windows only snap while
+  it is held. Releasing it mid-drag cancels the preview.
+- **Zone map** (off by default, optional): while dragging, all 18 snap targets
+  are drawn as faint outlines (widths ⅓ / ½ / ⅔ × left/right ×
+  top-half/bottom-half/full-height), with the active target highlighted by a
+  translucent preview.
 - **Void zone**: beside a tiled window that doesn't span the full width (or
   height), an extra target fills the uncovered space exactly — otherwise a tile
   wider than half would leave no landing zone for the remainder. It is offered
@@ -108,6 +109,13 @@ gap, edge trigger width, and the two global shortcuts (click a shortcut button,
 then press the new combination; Esc cancels, Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
+
+On launch (and from **Check macOS Tiling Settings…** in the menu) Snapping checks
+macOS's own window tiling. If **“Drag windows to left or right edge of screen to
+tile”** is on, it warns with instructions to disable it (System Settings →
+Desktop & Dock → Windows); if the drag modifier involves Option and **“Hold
+option key while dragging windows to tile”** is on, it warns about that too.
+macOS enables both by default.
 
 The app icon is `Resources/AppIcon-1024.png` (built into `AppIcon.icns`); the
 menu-bar symbol is unchanged.

@@ -37,6 +37,12 @@ enum DragModifier: String, CaseIterable {
     func isHeld(in flags: CGEventFlags) -> Bool {
         flags.contains(requiredFlags)
     }
+
+    /// Whether this modifier involves Option (which can collide with macOS's
+    /// "Hold option key while dragging windows to tile" setting).
+    var includesOption: Bool {
+        requiredFlags.contains(.maskAlternate)
+    }
 }
 
 /// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
@@ -56,11 +62,11 @@ final class Settings {
 
     init() {
         defaults.register(defaults: [
-            Key.modifier: DragModifier.controlOption.rawValue,
+            Key.modifier: DragModifier.command.rawValue,
             Key.restore: true,
             Key.gap: 8.0,
             Key.edgeThreshold: 12.0,
-            Key.showZoneMap: true,
+            Key.showZoneMap: false,
             Key.enabled: true,
             Key.snapEdge: false,
         ])
@@ -73,7 +79,7 @@ final class Settings {
     }
 
     var modifier: DragModifier {
-        get { DragModifier(rawValue: defaults.string(forKey: Key.modifier) ?? "") ?? .controlOption }
+        get { DragModifier(rawValue: defaults.string(forKey: Key.modifier) ?? "") ?? .command }
         set { defaults.set(newValue.rawValue, forKey: Key.modifier) }
     }
 
