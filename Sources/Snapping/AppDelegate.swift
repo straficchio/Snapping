@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // press while our app is active; collapse them.
     private var lastSnapAll: TimeInterval = 0
     private var lastBringToCenter: TimeInterval = 0
+    /// Recorders currently capturing keys; hot keys stay off meanwhile.
+    private var recordingCount = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -25,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
         settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
         settingsWindow.recordingChanged = { [weak self] recording in
+            self?.recordingCount += recording ? 1 : -1
             if recording {
                 HotKeyCenter.shared.unregister(id: 1)
                 HotKeyCenter.shared.unregister(id: 2)
@@ -107,6 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Hot keys
 
     private func registerHotKeys() {
+        guard recordingCount == 0 else { return }
         HotKeyCenter.shared.register(id: 1, shortcut: settings.snapAllShortcut) { [weak self] in
             self?.snapAllAction()
         }
