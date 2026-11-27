@@ -53,6 +53,9 @@ final class DragProcessor {
     private var startLocation: CGPoint = .zero
     private var dragActive = false
     private var restoredThisDrag = false
+    /// The entry removed by a detach during this drag, so a snap later in the
+    /// same drag keeps the real pre-snap frame.
+    private var detachedEntry: SnapEntry?
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -136,6 +139,7 @@ final class DragProcessor {
         startLocation = location
         dragActive = false
         restoredThisDrag = false
+        detachedEntry = nil
         candidate = nil
         mode = .idle
         if !layout.entries.isEmpty {
@@ -409,6 +413,7 @@ final class DragProcessor {
         let resized = abs(live.width - start.width) > tolerance || abs(live.height - start.height) > tolerance
         let moved = abs(live.minX - start.minX) > tolerance || abs(live.minY - start.minY) > tolerance
         guard resized || moved else { return }
+        detachedEntry = layout.entries[target.windowID]
         if settings.restoreOnUnsnap, !resized {
             restoreOriginalFrame(at: location)
         } else {
@@ -512,7 +517,8 @@ final class DragProcessor {
                     layout.remove(neighborID)
                 }
             }
-            let original = layout.entries[target.windowID]?.originalFrame ?? target.frame
+            let original = layout.entries[target.windowID]?.originalFrame
+                ?? detachedEntry?.originalFrame ?? target.frame
             let screenID = Geometry.screen(containing: location).map(Geometry.screenNumber(of:)) ?? 0
             layout.register(SnapEntry(
                 pid: target.pid,
@@ -557,7 +563,8 @@ final class DragProcessor {
         layout.remove(otherID)
         windows.setFrame(ax, to: b.frame)
         layout.register(SnapEntry(pid: target.pid, windowID: target.windowID,
-                                  frame: b.frame, originalFrame: target.frame,
+                                  frame: b.frame,
+                                  originalFrame: detachedEntry?.originalFrame ?? target.frame,
                                   screenID: b.screenID))
     }
 
@@ -1014,6 +1021,7 @@ final class DragProcessor {
         targetAX = nil
         dragActive = false
         restoredThisDrag = false
+        detachedEntry = nil
         candidate = nil
         mode = .idle
         hud.hide()
