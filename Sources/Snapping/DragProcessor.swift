@@ -77,6 +77,9 @@ final class DragProcessor {
     private var startLocation: CGPoint = .zero
     private var dragActive = false
     private var restoredThisDrag = false
+    /// Set once the window server has shown the target away from its mouse
+    /// down frame during this press: it is the window that is being dragged.
+    private var windowDragged = false
     /// The entry removed by a detach during this drag, so a snap later in the
     /// same drag keeps the real pre-snap frame.
     private var detachedEntry: SnapEntry?
@@ -192,6 +195,7 @@ final class DragProcessor {
         startLocation = location
         dragActive = false
         restoredThisDrag = false
+        windowDragged = false
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
@@ -431,6 +435,7 @@ final class DragProcessor {
                 dragActive = true
             }
             if settings.modifier.isHeld(in: flags) {
+                noteIfDragged(target)
                 let next = Zones.candidate(at: location, draggedID: target.windowID,
                                            draggedTiled: layout.isTiled(target.windowID),
                                            layout: layout, settings: settings)
@@ -469,12 +474,9 @@ final class DragProcessor {
     /// A window resized natively leaves the layout and keeps its new size.
     private func detachIfMoved(_ target: WindowInfo, at location: CGPoint) {
         guard !restoredThisDrag, layout.entries[target.windowID] != nil,
-              let live = windows.liveFrame(of: target.windowID) else { return }
-        let start = target.frame
-        let tolerance: CGFloat = 1
-        let resized = abs(live.width - start.width) > tolerance || abs(live.height - start.height) > tolerance
-        let moved = abs(live.minX - start.minX) > tolerance || abs(live.minY - start.minY) > tolerance
+              let (moved, resized) = displacement(of: target) else { return }
         guard resized || moved else { return }
+        windowDragged = true
         detachedEntry = layout.entries[target.windowID]
         if settings.restoreOnUnsnap, !resized {
             restoreOriginalFrame(at: location)
@@ -482,6 +484,25 @@ final class DragProcessor {
             layout.remove(target.windowID)
         }
         restoredThisDrag = true
+    }
+
+    /// Whether the window has left the frame it had at mouse down, by the
+    /// window server's account. Nil when the server does not list it.
+    private func displacement(of target: WindowInfo) -> (moved: Bool, resized: Bool)? {
+        guard let live = windows.liveFrame(of: target.windowID) else { return nil }
+        let start = target.frame
+        let tolerance: CGFloat = 1
+        let resized = abs(live.width - start.width) > tolerance || abs(live.height - start.height) > tolerance
+        let moved = abs(live.minX - start.minX) > tolerance || abs(live.minY - start.minY) > tolerance
+        return (moved, resized)
+    }
+
+    /// A window can be dragged and still end where it started (pushed against
+    /// the menu bar, or moved away and back), so one look at mouse up is not
+    /// enough: remember any displacement seen during the press.
+    private func noteIfDragged(_ target: WindowInfo) {
+        guard !windowDragged, let (moved, resized) = displacement(of: target) else { return }
+        windowDragged = moved || resized
     }
 
     private func flagsChanged(flags: CGEventFlags) {
@@ -553,12 +574,19 @@ final class DragProcessor {
             break
         }
         defer { resetDrag() }
+        // Snap only a window that is itself being dragged. The modifier may
+        // be an ordinary key (Command): a drag inside a window's content,
+        // of a file or a selection, must not snap the window it started in.
+        let wantsSnap = settings.modifier.isHeld(in: flags) && candidate != nil
+        if wantsSnap, let target { noteIfDragged(target) }
+        let dragged = wantsSnap && windowDragged
         guard let target,
               settings.modifier.isHeld(in: flags),
               let candidate,
+              dragged,
               let ax = axElement(for: target)
         else {
-            snapLog("mouseUp no-commit (target=\(target != nil) modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil))")
+            snapLog("mouseUp no-commit (target=\(target != nil) modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
             // The move may not have shown during the drag: a single jump, or
             // the modifier released just before the button.
             if let target, dragActive { detachIfMoved(target, at: location) }
@@ -1074,6 +1102,7 @@ final class DragProcessor {
         targetAX = nil
         dragActive = false
         restoredThisDrag = false
+        windowDragged = false
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
