@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let trusted = AXIsProcessTrusted()
             defer { wasTrusted = trusted }
             guard trusted else {
+                enableFailed = false
                 if self.processor.isRunning {
                     snapLog("Accessibility permission lost, stopping event tap")
                     self.processor.stop()
@@ -88,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             guard self.settings.snappingEnabled else { return }
             if !self.processor.isRunning || !wasTrusted {
+                enableFailed = false
                 let started = self.processor.start()
                 if started {
                     snapLog("Accessibility granted, (re)starting event tap")
@@ -95,7 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     snapLog("event tap failed to start")
                 }
                 startFailed = !started
-            } else if !self.processor.isTapEnabled {
+            } else if self.processor.isTapEnabled {
+                enableFailed = false
+            } else {
                 // Switch it back on; if that has no effect, build a new one.
                 self.processor.resumeTap()
                 if !self.processor.isTapEnabled { _ = self.processor.start() }
