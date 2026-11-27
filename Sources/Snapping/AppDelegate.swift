@@ -87,7 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 return
             }
-            guard self.settings.snappingEnabled else { return }
+            guard self.settings.snappingEnabled else {
+                enableFailed = false
+                return
+            }
             if !self.processor.isRunning || !wasTrusted {
                 enableFailed = false
                 let started = self.processor.start()
@@ -98,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 startFailed = !started
             } else if self.processor.isTapEnabled {
+                if enableFailed { snapLog("event tap is enabled again") }
                 enableFailed = false
             } else {
                 // Switch it back on; if that has no effect, build a new one.
