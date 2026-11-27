@@ -934,6 +934,12 @@ final class DragProcessor {
         }
         let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                        neighbors: neighbors, work: work, raw: line - seam)
+        // A line the edge cannot reach is not a snap: moving part of the way
+        // would only shrink a window toward its minimum size.
+        guard abs(delta - (line - seam)) <= 0.5 else {
+            snapLog("edge snap: \(edge) cannot reach \(line)")
+            return
+        }
         for (id, f) in startFrames {
             applyFrame(id: id, frame: adjustedFrame(f, edge: edge, delta: delta, primary: id == target.windowID))
         }
