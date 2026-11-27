@@ -164,3 +164,96 @@ final class ExpansionTests: XCTestCase {
         XCTAssertTrue(ResizeGeometry.covers(f, anyOf: [CGRect(x: 90, y: 90, width: 100, height: 100)]))
     }
 }
+
+/// Work area x 8...1432, y 33...892, gap 8.
+final class LineGroupTests: XCTestCase {
+    typealias Tile = ResizeGeometry.Tile
+    private let leftHalf = CGRect(x: 8, y: 33, width: 708, height: 859)
+    private let rightHalf = CGRect(x: 724, y: 33, width: 708, height: 859)
+    private let topLeft = CGRect(x: 8, y: 33, width: 708, height: 425.5)
+    private let bottomLeft = CGRect(x: 8, y: 466.5, width: 708, height: 425.5)
+    private let topRight = CGRect(x: 724, y: 33, width: 708, height: 425.5)
+    private let bottomRight = CGRect(x: 724, y: 466.5, width: 708, height: 425.5)
+
+    private func group(_ edge: DragProcessor.Edge, _ primary: CGRect, _ others: [Tile],
+                       gap: CGFloat = 8) -> (allies: Set<CGWindowID>, far: Set<CGWindowID>) {
+        let g = ResizeGeometry.lineGroup(edge: edge, primary: primary, others: others, gap: gap)
+        XCTAssertEqual(g.allies.count, Set(g.allies).count)
+        XCTAssertEqual(g.far.count, Set(g.far).count)
+        return (Set(g.allies), Set(g.far))
+    }
+
+    func testAPairIsJustTheNeighbour() {
+        let g = group(.right, leftHalf, [Tile(id: 2, frame: rightHalf)])
+        XCTAssertEqual(g.far, [2])
+        XCTAssertTrue(g.allies.isEmpty)
+        XCTAssertTrue(group(.left, leftHalf, [Tile(id: 2, frame: rightHalf)]).far.isEmpty)
+    }
+
+    /// Left half beside two stacked quarters. Dragging the upper quarter's
+    /// left edge moves the whole line: the lower quarter comes along.
+    func testTJunctionFromTheShortSide() {
+        let others = [Tile(id: 1, frame: leftHalf), Tile(id: 3, frame: bottomRight)]
+        let g = group(.left, topRight, others)
+        XCTAssertEqual(g.far, [1])
+        XCTAssertEqual(g.allies, [3])
+    }
+
+    func testTJunctionFromTheLongSide() {
+        let others = [Tile(id: 2, frame: topRight), Tile(id: 3, frame: bottomRight)]
+        let g = group(.right, leftHalf, others)
+        XCTAssertEqual(g.far, [2, 3])
+        XCTAssertTrue(g.allies.isEmpty)
+    }
+
+    /// In a 2 x 2 grid a single edge between the top pair is not the edge
+    /// between the bottom pair: they are separate presses.
+    func testTwoByTwoSingleEdgeMovesOnePair() {
+        let others = [Tile(id: 2, frame: topRight), Tile(id: 3, frame: bottomLeft), Tile(id: 4, frame: bottomRight)]
+        let vertical = group(.right, topLeft, others)
+        XCTAssertEqual(vertical.far, [2])
+        XCTAssertTrue(vertical.allies.isEmpty)
+        let horizontal = group(.bottom, topLeft, others)
+        XCTAssertEqual(horizontal.far, [3])
+        XCTAssertTrue(horizontal.allies.isEmpty)
+    }
+
+    /// Three columns of two: the middle column's left line runs the full
+    /// height through four tiles.
+    func testALineThroughSeveralTilesIsCollectedTransitively() {
+        let w: CGFloat = 469.333
+        func cell(_ column: Int, _ row: Int) -> CGRect {
+            CGRect(x: 8 + CGFloat(column) * (w + 8), y: row == 0 ? 33 : 466.5, width: w, height: 425.5)
+        }
+        let tall = CGRect(x: 8, y: 33, width: w, height: 859)   // column 0, full height
+        let others = [Tile(id: 1, frame: tall), Tile(id: 3, frame: cell(1, 1)),
+                      Tile(id: 4, frame: cell(2, 0)), Tile(id: 5, frame: cell(2, 1))]
+        let g = group(.left, cell(1, 0), others)
+        XCTAssertEqual(g.far, [1])
+        XCTAssertEqual(g.allies, [3])
+    }
+
+    func testTilesTouchingOnlyAtACornerAreNotJoinedWithoutAGap() {
+        let a = CGRect(x: 0, y: 0, width: 600, height: 400)
+        let b = CGRect(x: 600, y: 0, width: 600, height: 400)
+        let d = CGRect(x: 600, y: 400, width: 600, height: 400)
+        let c = CGRect(x: 0, y: 400, width: 600, height: 400)
+        let g = group(.right, a, [Tile(id: 2, frame: b), Tile(id: 3, frame: c), Tile(id: 4, frame: d)], gap: 0)
+        XCTAssertEqual(g.far, [2])
+        XCTAssertTrue(g.allies.isEmpty)
+    }
+
+    func testAlliesTightenTheClamp() {
+        let work = CGRect(x: 8, y: 33, width: 1424, height: 859)
+        let minSize = CGSize(width: 200, height: 120)
+        // The ally is narrower than the primary, so it reaches its minimum first.
+        let primary = topRight
+        let ally = CGRect(x: 724, y: 466.5, width: 300, height: 425.5)
+        let delta = ResizeGeometry.clampedDelta(edge: .left, primary: primary, allies: [ally], neighbors: [leftHalf],
+                                                work: work, minSize: minSize, raw: 900)
+        XCTAssertEqual(delta, 100)
+        let back = ResizeGeometry.clampedDelta(edge: .left, primary: primary, allies: [ally], neighbors: [leftHalf],
+                                               work: work, minSize: minSize, raw: -900)
+        XCTAssertEqual(back, -508)
+    }
+}

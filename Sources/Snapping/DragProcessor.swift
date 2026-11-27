@@ -21,6 +21,14 @@ final class DragProcessor {
     enum Edge: Hashable {
         case left, right, top, bottom
         var isHorizontal: Bool { self == .left || self == .right }
+        var opposite: Edge {
+            switch self {
+            case .left: return .right
+            case .right: return .left
+            case .top: return .bottom
+            case .bottom: return .top
+            }
+        }
     }
 
     private enum Mode {
@@ -29,6 +37,7 @@ final class DragProcessor {
         case passthrough
         case constrainedResize(edges: [Edge], startFrames: [CGWindowID: CGRect],
                                neighborsByEdge: [Edge: [CGWindowID]],
+                               alliesByEdge: [Edge: [CGWindowID]],
                                emptyTargets: [Edge: CGRect],
                                startMouse: CGPoint, work: CGRect)
         case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
@@ -255,11 +264,13 @@ final class DragProcessor {
                 if let entry = layout.entries[target.windowID] {
                     if entry.placement == .tiled {
                         var neighborsByEdge: [Edge: [CGWindowID]] = [:]
+                        var alliesByEdge: [Edge: [CGWindowID]] = [:]
                         var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
                         for edge in edges {
-                            let neighbors = sharedEdgeNeighbors(of: entry, edge: edge, liveFrame: live)
-                            neighborsByEdge[edge] = neighbors
-                            for id in neighbors {
+                            let group = lineGroup(of: entry, edge: edge, liveFrame: live)
+                            neighborsByEdge[edge] = group.far
+                            alliesByEdge[edge] = group.allies
+                            for id in group.far + group.allies {
                                 if startFrames[id] == nil, let e = layout.entries[id] {
                                     startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
                                         .flatMap { windows.frame(of: $0) } ?? e.frame
@@ -268,6 +279,7 @@ final class DragProcessor {
                         }
                         mode = .constrainedResize(edges: edges, startFrames: startFrames,
                                                   neighborsByEdge: neighborsByEdge,
+                                                  alliesByEdge: alliesByEdge,
                                                   emptyTargets: emptyResizeTargets(edges: edges,
                                                                                    neighborsByEdge: neighborsByEdge,
                                                                                    frame: live),
@@ -304,12 +316,14 @@ final class DragProcessor {
     private func mouseDragged(to location: CGPoint, flags: CGEventFlags) -> Bool {
         guard let target else { return pressIsSwallowed }
         switch mode {
-        case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let emptyTargets, let startMouse, let work):
+        case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let alliesByEdge,
+                                let emptyTargets, let startMouse, let work):
             var deltas: [Edge: CGFloat] = [:]
             for edge in edges {
                 let raw = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
                 deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                   neighbors: neighborsByEdge[edge] ?? [],
+                                                  allies: alliesByEdge[edge] ?? [],
                                                   work: work, raw: raw)
             }
             // Magnetic snapping into empty space: an edge with no neighbour on
@@ -345,10 +359,11 @@ final class DragProcessor {
             for (id, f) in startFrames {
                 var r = f
                 for edge in edges {
-                    let primary = id == target.windowID
-                    let neighbor = neighborsByEdge[edge]?.contains(id) ?? false
-                    if primary || neighbor {
-                        r = adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: primary)
+                    // Allies are on the primary's side of the line and move like it.
+                    let near = id == target.windowID || (alliesByEdge[edge]?.contains(id) ?? false)
+                    let far = neighborsByEdge[edge]?.contains(id) ?? false
+                    if near || far {
+                        r = adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: near)
                     }
                 }
                 applyFrame(id: id, frame: r)
@@ -460,7 +475,7 @@ final class DragProcessor {
     private func flagsChanged(flags: CGEventFlags) {
         guard !settings.modifier.isHeld(in: flags) else { return }
         switch mode {
-        case .constrainedResize(_, let startFrames, _, _, _, _):
+        case .constrainedResize(_, let startFrames, _, _, _, _, _):
             for (id, f) in startFrames { applyFrame(id: id, frame: f) }
             mode = .swallowing
             clearCandidate()
@@ -484,7 +499,7 @@ final class DragProcessor {
 
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         switch mode {
-        case .constrainedResize(_, let startFrames, _, _, _, let work):
+        case .constrainedResize(_, let startFrames, _, _, _, _, let work):
             // Release inside empty space: expand into the highlighted zone.
             if let target, let primary = startFrames[target.windowID], let expansion {
                 // The other edge of a corner drag stays where it was dragged.
@@ -842,41 +857,22 @@ final class DragProcessor {
         }
     }
 
-    private func sharedEdgeNeighbors(of entry: SnapEntry, edge: Edge, liveFrame f: CGRect) -> [CGWindowID] {
-        let g = settings.gap
-        // Apps can clamp applied frames by a few points, so accept a seam of
-        // roughly one gap rather than demanding pixel-exact contact.
-        let tol = max(4, g / 2 + 2)
-        return layout.entries(on: entry.screenID)
+    /// The tiles that move with `edge` of `entry`: see `ResizeGeometry.lineGroup`.
+    private func lineGroup(of entry: SnapEntry, edge: Edge,
+                           liveFrame: CGRect) -> (allies: [CGWindowID], far: [CGWindowID]) {
+        let others = layout.entries(on: entry.screenID)
             .filter { $0.windowID != entry.windowID }
-            .filter { other in
-                let o = other.frame
-                let seam: CGFloat
-                let overlaps: Bool
-                switch edge {
-                case .right:
-                    seam = o.minX - f.maxX
-                    overlaps = o.minY < f.maxY && o.maxY > f.minY
-                case .left:
-                    seam = f.minX - o.maxX
-                    overlaps = o.minY < f.maxY && o.maxY > f.minY
-                case .top:
-                    seam = f.minY - o.maxY
-                    overlaps = o.minX < f.maxX && o.maxX > f.minX
-                case .bottom:
-                    seam = o.minY - f.maxY
-                    overlaps = o.minX < f.maxX && o.maxX > f.minX
-                }
-                return overlaps && seam >= -2 && seam <= g + tol
-            }
-            .map { $0.windowID }
+            .map { ResizeGeometry.Tile(id: $0.windowID, frame: $0.frame) }
+        return ResizeGeometry.lineGroup(edge: edge, primary: liveFrame, others: others, gap: settings.gap)
     }
 
     private func clampedResizeDelta(edge: Edge, startFrames: [CGWindowID: CGRect],
-                                    neighbors: [CGWindowID], work: CGRect, raw: CGFloat) -> CGFloat {
+                                    neighbors: [CGWindowID], allies: [CGWindowID] = [],
+                                    work: CGRect, raw: CGFloat) -> CGFloat {
         guard let target, let a = startFrames[target.windowID] else { return 0 }
         return ResizeGeometry.clampedDelta(
-            edge: edge, primary: a, neighbors: neighbors.compactMap { startFrames[$0] }, work: work,
+            edge: edge, primary: a, allies: allies.compactMap { startFrames[$0] },
+            neighbors: neighbors.compactMap { startFrames[$0] }, work: work,
             minSize: CGSize(width: settings.minWindowWidth, height: settings.minWindowHeight), raw: raw)
     }
 
@@ -907,15 +903,17 @@ final class DragProcessor {
         }
 
         var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
-        let neighbors = sharedEdgeNeighbors(of: entry, edge: edge, liveFrame: live)
-        for id in neighbors {
+        let group = lineGroup(of: entry, edge: edge, liveFrame: live)
+        let neighbors = group.far
+        for id in group.far + group.allies {
             if let e = layout.entries[id] {
                 startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
                     .flatMap { windows.frame(of: $0) } ?? e.frame
             }
         }
         let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
-                                       neighbors: neighbors, work: work, raw: line - seam)
+                                       neighbors: neighbors, allies: group.allies,
+                                       work: work, raw: line - seam)
         // A line the edge cannot reach is not a snap: moving part of the way
         // would only shrink a window toward its minimum size.
         guard abs(delta - (line - seam)) <= 0.5 else {
@@ -923,7 +921,8 @@ final class DragProcessor {
             return
         }
         for (id, f) in startFrames {
-            applyFrame(id: id, frame: adjustedFrame(f, edge: edge, delta: delta, primary: id == target.windowID))
+            let near = id == target.windowID || group.allies.contains(id)
+            applyFrame(id: id, frame: adjustedFrame(f, edge: edge, delta: delta, primary: near))
         }
         Haptics.levelChange()
         snapLog("edge snap \(edge): seam \(seam) -> \(seam + delta) (\(neighbors.count) neighbor(s))")
