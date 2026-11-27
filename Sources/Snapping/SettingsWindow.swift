@@ -77,6 +77,29 @@ final class SettingsWindow {
                tooltip: "Hold this key while dragging a window to reveal the snap targets.",
                control: modifier)
 
+        // Shortcuts
+        let snapAll = ShortcutRecorder()
+        snapAll.shortcut = settings.snapAllShortcut
+        snapAll.onChange = { [weak self] shortcut in
+            self?.settings.snapAllShortcut = shortcut
+            self?.shortcutsChanged?()
+        }
+        snapAll.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
+        addRow(grid, "Snap All Windows Shortcut",
+               tooltip: "Global shortcut that snaps every open window to its nearest zone.",
+               control: snapAll)
+
+        let bring = ShortcutRecorder()
+        bring.shortcut = settings.bringToCenterShortcut
+        bring.onChange = { [weak self] shortcut in
+            self?.settings.bringToCenterShortcut = shortcut
+            self?.shortcutsChanged?()
+        }
+        bring.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
+        addRow(grid, "Bring to Center Shortcut",
+               tooltip: "Global shortcut that centers (or un-centers) the focused window.",
+               control: bring)
+
         // Restore
         let restore = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRestore(_:)))
         restore.state = settings.restoreOnUnsnap ? .on : .off
@@ -124,29 +147,6 @@ final class SettingsWindow {
                tooltip: "How close to a window edge you must press to resize it.",
                control: edge)
 
-        // Shortcuts
-        let snapAll = ShortcutRecorder()
-        snapAll.shortcut = settings.snapAllShortcut
-        snapAll.onChange = { [weak self] shortcut in
-            self?.settings.snapAllShortcut = shortcut
-            self?.shortcutsChanged?()
-        }
-        snapAll.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
-        addRow(grid, "Snap All Windows Shortcut",
-               tooltip: "Global shortcut that snaps every open window to its nearest zone.",
-               control: snapAll)
-
-        let bring = ShortcutRecorder()
-        bring.shortcut = settings.bringToCenterShortcut
-        bring.onChange = { [weak self] shortcut in
-            self?.settings.bringToCenterShortcut = shortcut
-            self?.shortcutsChanged?()
-        }
-        bring.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
-        addRow(grid, "Bring to Center Shortcut",
-               tooltip: "Global shortcut that centers (or un-centers) the focused window.",
-               control: bring)
-
         if grid.numberOfColumns > 1 {
             grid.column(at: 0).xPlacement = .trailing
             // Let every control (including the shortcut buttons) fill the
@@ -155,7 +155,8 @@ final class SettingsWindow {
             grid.column(at: 1).xPlacement = .fill
         }
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),                              styleMask: [.titled, .closable],
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 320),
+                              styleMask: [.titled, .closable],
                               backing: .buffered,
                               defer: false)
         window.title = "Snapping Settings"
