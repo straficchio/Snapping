@@ -291,6 +291,7 @@ final class ShortcutRecorder: NSButton {
         // Keys only arrive while the window is key, and losing key status is
         // what ends a recording nobody finished.
         if let window {
+            NSApp.activate(ignoringOtherApps: true)
             window.makeKey()
             for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
                 windowObservers.append(NotificationCenter.default.addObserver(
