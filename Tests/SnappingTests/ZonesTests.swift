@@ -1,0 +1,240 @@
+import AppKit
+import XCTest
+@testable import Snapping
+
+final class GridZonesTests: XCTestCase {
+    func testEighteenZonesForAKnownWorkArea() {
+        let zones = Zones.gridZones(work: CGRect(x: 0, y: 0, width: 1200, height: 800), gap: 10)
+        let expected: [CGRect] = [
+            CGRect(x: 0, y: 0, width: 395, height: 800),
+            CGRect(x: 0, y: 0, width: 395, height: 395),
+            CGRect(x: 0, y: 405, width: 395, height: 395),
+            CGRect(x: 805, y: 0, width: 395, height: 800),
+            CGRect(x: 805, y: 0, width: 395, height: 395),
+            CGRect(x: 805, y: 405, width: 395, height: 395),
+            CGRect(x: 0, y: 0, width: 595, height: 800),
+            CGRect(x: 0, y: 0, width: 595, height: 395),
+            CGRect(x: 0, y: 405, width: 595, height: 395),
+            CGRect(x: 605, y: 0, width: 595, height: 800),
+            CGRect(x: 605, y: 0, width: 595, height: 395),
+            CGRect(x: 605, y: 405, width: 595, height: 395),
+            CGRect(x: 0, y: 0, width: 795, height: 800),
+            CGRect(x: 0, y: 0, width: 795, height: 395),
+            CGRect(x: 0, y: 405, width: 795, height: 395),
+            CGRect(x: 405, y: 0, width: 795, height: 800),
+            CGRect(x: 405, y: 0, width: 795, height: 395),
+            CGRect(x: 405, y: 405, width: 795, height: 395),
+        ]
+        XCTAssertEqual(zones.count, 18)
+        for (zone, want) in zip(zones, expected) { assertRect(zone, want) }
+    }
+
+    func testZeroGapTilesExactly() {
+        let zones = Zones.gridZones(work: CGRect(x: 100, y: 50, width: 900, height: 600), gap: 0)
+        assertRect(zones[0], CGRect(x: 100, y: 50, width: 300, height: 600))
+        assertRect(zones[3], CGRect(x: 700, y: 50, width: 300, height: 600))
+        assertRect(zones[8], CGRect(x: 100, y: 350, width: 450, height: 300))
+        assertRect(zones[15], CGRect(x: 400, y: 50, width: 600, height: 600))
+    }
+
+    func testComplementaryZonesAreOneGapApart() {
+        let zones = Zones.gridZones(work: CGRect(x: 0, y: 0, width: 1200, height: 800), gap: 10)
+        // left third + right two thirds, left half + right half, top + bottom
+        XCTAssertEqual(zones[15].minX - zones[0].maxX, 10, accuracy: 0.001)
+        XCTAssertEqual(zones[9].minX - zones[6].maxX, 10, accuracy: 0.001)
+        XCTAssertEqual(zones[2].minY - zones[1].maxY, 10, accuracy: 0.001)
+    }
+}
+
+/// Selection against the real primary screen, with expectations derived from
+/// its visible frame so the tests hold at any resolution.
+final class ZoneCandidateTests: XCTestCase {
+    private let settings = Settings()
+
+    private func candidate(_ fx: ScreenFixture, at p: CGPoint, dragged: CGWindowID = 1,
+                           tiled: Bool = false, layout: SnapLayout = SnapLayout()) -> SnapCandidate? {
+        Zones.candidate(at: p, draggedID: dragged, draggedTiled: tiled, layout: layout, settings: settings)
+    }
+
+    func testTopBandFillsTheScreen() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let p = CGPoint(x: fx.visible.midX, y: fx.visible.minY + settings.topEdgeBand - 1)
+        let c = candidate(fx, at: p)
+        XCTAssertEqual(c?.kind, .fillScreen)
+        assertRect(c?.frame, fx.visible.insetBy(dx: fx.gap, dy: fx.gap))
+        XCTAssertNotEqual(candidate(fx, at: CGPoint(x: p.x, y: p.y + 2))?.kind, .fillScreen)
+    }
+
+    func testHorizontalBandsPickSideAndWidth() throws {
+        let fx = try ScreenFixture(settings: settings)
+        typealias K = SnapCandidate.Kind
+        let cases: [(CGFloat, K.Side, K.Width, Int, Int)] = [
+            (0.10, .left, .third, 0, 0),
+            (0.23, .left, .third, 0, 0),
+            (0.25, .left, .half, 1, 0),
+            (0.35, .left, .half, 1, 0),
+            (0.37, .left, .twoThirds, 2, 0),
+            (0.49, .left, .twoThirds, 2, 0),
+            (0.51, .right, .twoThirds, 2, 1),
+            (0.65, .right, .half, 1, 1),
+            (0.77, .right, .third, 0, 1),
+            (0.95, .right, .third, 0, 1),
+        ]
+        for (x, side, width, wi, si) in cases {
+            let c = candidate(fx, at: fx.point(x, 0.5))
+            XCTAssertEqual(c?.kind, .grid(side: side, width: width, height: .full), "fx \(x)")
+            assertRect(c?.frame, fx.zone(width: wi, side: si, height: 0))
+            XCTAssertNil(c?.neighborID)
+        }
+    }
+
+    func testVerticalBandsPickHeight() throws {
+        let fx = try ScreenFixture(settings: settings)
+        typealias K = SnapCandidate.Kind
+        let cases: [(CGFloat, K.Height, Int)] = [
+            (0.34, .top, 1), (0.36, .full, 0), (0.64, .full, 0), (0.66, .bottom, 2), (0.95, .bottom, 2),
+        ]
+        for (y, height, hi) in cases {
+            let p = fx.point(0.10, y)
+            guard p.y >= fx.visible.minY + settings.topEdgeBand else { continue }
+            let c = candidate(fx, at: p)
+            XCTAssertEqual(c?.kind, .grid(side: .left, width: .third, height: height), "fy \(y)")
+            assertRect(c?.frame, fx.zone(width: 0, side: 0, height: hi))
+        }
+    }
+
+    func testZoneOnlyIgnoresTiles() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let c = Zones.zoneOnly(at: fx.point(0.30, 0.5), settings: settings)
+        XCTAssertEqual(c?.kind, .grid(side: .left, width: .half, height: .full))
+        let fill = Zones.zoneOnly(at: CGPoint(x: fx.visible.midX, y: fx.visible.minY + 1), settings: settings)
+        XCTAssertEqual(fill?.kind, .fillScreen)
+    }
+
+    func testInteriorOfATileIsSwapOrTakeover() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 1, side: 0, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let p = CGPoint(x: tile.midX, y: tile.midY)
+
+        let free = candidate(fx, at: p, tiled: false, layout: layout)
+        XCTAssertEqual(free?.kind, .takeover(100))
+        assertRect(free?.frame, tile)
+        XCTAssertEqual(free?.neighborID, 100)
+        XCTAssertNil(free?.neighborFrame)
+
+        XCTAssertEqual(candidate(fx, at: p, tiled: true, layout: layout)?.kind, .swap(100))
+    }
+
+    func testEdgeBandOfATileSplitsIt() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 1, side: 0, height: 0)
+        let g = fx.gap
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let halfW = (tile.width - g) / 2
+        let halfH = (tile.height - g) / 2
+        let leftHalf = CGRect(x: tile.minX, y: tile.minY, width: halfW, height: tile.height)
+        let rightHalf = CGRect(x: tile.minX + halfW + g, y: tile.minY, width: halfW, height: tile.height)
+        let bottomHalf = CGRect(x: tile.minX, y: tile.minY + halfH + g, width: tile.width, height: halfH)
+        let topHalf = CGRect(x: tile.minX, y: tile.minY, width: tile.width, height: halfH)
+
+        let left = candidate(fx, at: CGPoint(x: tile.minX + 0.1 * tile.width, y: tile.midY), layout: layout)
+        XCTAssertEqual(left?.kind, .split(.left))
+        assertRect(left?.frame, leftHalf)
+        assertRect(left?.neighborFrame, rightHalf)
+        XCTAssertEqual(left?.neighborID, 100)
+
+        let right = candidate(fx, at: CGPoint(x: tile.maxX - 0.1 * tile.width, y: tile.midY), layout: layout)
+        XCTAssertEqual(right?.kind, .split(.right))
+        assertRect(right?.frame, rightHalf)
+        assertRect(right?.neighborFrame, leftHalf)
+
+        let bottom = candidate(fx, at: CGPoint(x: tile.midX, y: tile.maxY - 0.1 * tile.height), layout: layout)
+        XCTAssertEqual(bottom?.kind, .split(.bottom))
+        assertRect(bottom?.frame, bottomHalf)
+        assertRect(bottom?.neighborFrame, topHalf)
+
+        // Just inside the band is a split, just outside is the interior.
+        let inside = CGPoint(x: tile.minX + 0.24 * tile.width, y: tile.midY)
+        let outside = CGPoint(x: tile.minX + 0.26 * tile.width, y: tile.midY)
+        XCTAssertEqual(candidate(fx, at: inside, layout: layout)?.kind, .split(.left))
+        XCTAssertEqual(candidate(fx, at: outside, layout: layout)?.kind, .takeover(100))
+    }
+
+    func testCenteredWindowsAreNotSplitTargets() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 1, side: 0, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile, placement: .centered))
+        let c = candidate(fx, at: CGPoint(x: tile.midX, y: tile.midY), layout: layout)
+        XCTAssertEqual(c?.kind, .grid(side: .left, width: .half, height: .full))
+    }
+
+    func testVoidReplacesAGridZoneThatWouldOverlapATile() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 2, side: 0, height: 0)   // left two thirds
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let remainder = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
+                               width: fx.work.maxX - tile.maxX - fx.gap, height: fx.work.height)
+
+        // Right half would overlap the tile: the void takes over.
+        let c = candidate(fx, at: fx.point(0.70, 0.5), layout: layout)
+        XCTAssertEqual(c?.kind, .void(.full))
+        assertRect(c?.frame, remainder)
+        XCTAssertNil(c?.neighborID)
+
+        let h = remainder.height / 2 - fx.gap / 2
+        let top = candidate(fx, at: fx.point(0.70, 0.2), layout: layout)
+        if fx.point(0.70, 0.2).y >= fx.visible.minY + settings.topEdgeBand {
+            XCTAssertEqual(top?.kind, .void(.top))
+            assertRect(top?.frame, CGRect(x: remainder.minX, y: remainder.minY, width: remainder.width, height: h))
+        }
+        let bottom = candidate(fx, at: fx.point(0.70, 0.9), layout: layout)
+        XCTAssertEqual(bottom?.kind, .void(.bottom))
+        assertRect(bottom?.frame, CGRect(x: remainder.minX, y: remainder.maxY - h, width: remainder.width, height: h))
+
+        // The right third still fits beside the tile: the grid zone is kept.
+        let third = candidate(fx, at: fx.point(0.90, 0.5), layout: layout)
+        XCTAssertEqual(third?.kind, .grid(side: .right, width: .third, height: .full))
+        assertRect(third?.frame, fx.zone(width: 0, side: 1, height: 0))
+    }
+
+    func testVoidsBesideATwoThirdsTile() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 2, side: 0, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let remainder = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
+                               width: fx.work.maxX - tile.maxX - fx.gap, height: fx.work.height)
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        XCTAssertEqual(voids.count, 1)
+        assertRect(voids.first, remainder)
+        let variants = Zones.voidZones(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        XCTAssertEqual(variants.count, 3)
+    }
+
+    func testNoVoidsWithoutTilesOrWhenTheScreenIsCovered() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let layout = SnapLayout()
+        XCTAssertTrue(Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings).isEmpty)
+        layout.register(fx.tile(100, fx.zone(width: 1, side: 0, height: 0)))
+        layout.register(fx.tile(101, fx.zone(width: 1, side: 1, height: 0)))
+        XCTAssertTrue(Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings).isEmpty)
+    }
+
+    /// The dragged window's own tile is skipped for split, swap and takeover,
+    /// but still counts as occupied when grid zones are tested for overlap.
+    func testOwnTileIsNotASplitTargetButStillOccupiesTheGrid() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 2, side: 0, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        let own = candidate(fx, at: fx.point(0.45, 0.5), dragged: 100, tiled: true, layout: layout)
+        XCTAssertEqual(own?.kind, .grid(side: .left, width: .twoThirds, height: .full))
+        let beside = candidate(fx, at: fx.point(0.70, 0.5), dragged: 100, tiled: true, layout: layout)
+        XCTAssertEqual(beside?.kind, .void(.full))
+    }
+}
