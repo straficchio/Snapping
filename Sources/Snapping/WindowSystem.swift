@@ -46,8 +46,26 @@ struct WindowSnapshot {
 /// CGWindowList for discovery, the Accessibility API for reading and
 /// writing frames.
 final class WindowSystem {
+    /// Outcome of writing a frame through the Accessibility API.
+    enum FrameResult {
+        case applied
+        case refused        // the app rejected part of it (fixed size, minimum size, ...)
+        case unresponsive   // the app did not answer in time; it may still apply it later
+        case invalid        // the element no longer refers to a window
+    }
+
     private var axCache: [CGWindowID: AXUIElement] = [:]
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    init() {
+        applyMessagingTimeout()
+    }
+
+    /// Accessibility calls run inside the event tap callback, so an app that
+    /// does not answer must not hold them for long. Set for the whole process.
+    func applyMessagingTimeout() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
 
     // MARK: Discovery
 
@@ -152,21 +170,25 @@ final class WindowSystem {
 
     /// Apply a frame. Position is set twice around the size change because apps
     /// can clamp size changes and shift the origin (same trick Rectangle uses).
+    /// All three writes are always sent: a slow app that timed out still
+    /// applies them later and ends on the right frame.
     @discardableResult
-    func setFrame(_ ax: AXUIElement, to frame: CGRect) -> Bool {
+    func setFrame(_ ax: AXUIElement, to frame: CGRect) -> FrameResult {
         var origin = frame.origin
         var size = frame.size
-        var ok = true
+        var errors: [AXError] = []
         if let pv = AXValueCreate(.cgPoint, &origin) {
-            ok = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv) == .success && ok
+            errors.append(AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv))
         }
         if let sv = AXValueCreate(.cgSize, &size) {
-            ok = AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, sv) == .success && ok
+            errors.append(AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, sv))
         }
         if let pv = AXValueCreate(.cgPoint, &origin) {
-            ok = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv) == .success && ok
+            errors.append(AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv))
         }
-        return ok
+        if errors.contains(.cannotComplete) { return .unresponsive }
+        if errors.contains(.invalidUIElement) { return .invalid }
+        return errors.allSatisfy { $0 == .success } ? .applied : .refused
     }
 
     // MARK: Foreground

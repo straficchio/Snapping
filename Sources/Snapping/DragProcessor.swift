@@ -71,6 +71,9 @@ final class DragProcessor {
     /// The entry removed by a detach during this drag, so a snap later in the
     /// same drag keeps the real pre-snap frame.
     private var detachedEntry: SnapEntry?
+    /// Windows whose app did not answer during this press; left alone until
+    /// the next one.
+    private var unresponsive: Set<CGWindowID> = []
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -80,6 +83,7 @@ final class DragProcessor {
 
     func start() -> Bool {
         resetDrag()
+        windows.applyMessagingTimeout()
         return tap.start()
     }
 
@@ -168,6 +172,7 @@ final class DragProcessor {
         dragActive = false
         restoredThisDrag = false
         detachedEntry = nil
+        unresponsive.removeAll()
         candidate = nil
         mode = .idle
         if !layout.entries.isEmpty {
@@ -539,7 +544,7 @@ final class DragProcessor {
         case .takeover(let otherID):
             takeover(target, ax: ax, otherID: otherID)
         default:
-            let applied = windows.setFrame(ax, to: candidate.frame)
+            let applied = windows.setFrame(ax, to: candidate.frame) == .applied
             if !applied {
                 windows.invalidate(windowID: target.windowID)
                 if let retry = axElement(for: target) {
@@ -550,7 +555,7 @@ final class DragProcessor {
                let neighborFrame = candidate.neighborFrame,
                let entry = layout.entries[neighborID],
                let neighborAX = windows.axElement(pid: entry.pid, windowID: neighborID) {
-                if windows.setFrame(neighborAX, to: neighborFrame) {
+                if windows.setFrame(neighborAX, to: neighborFrame) == .applied {
                     layout.updateFrame(neighborID, frame: neighborFrame)
                 } else {
                     layout.remove(neighborID)
@@ -1010,9 +1015,15 @@ final class DragProcessor {
     // MARK: Helpers
 
     private func applyFrame(id: CGWindowID, frame: CGRect) {
+        guard !unresponsive.contains(id) else { return }
         let pid = layout.entries[id]?.pid ?? target?.pid
-        guard let pid, let ax = windows.axElement(pid: pid, windowID: id) else { return }
-        windows.setFrame(ax, to: frame)
+        guard let pid, let ax = windows.axElement(pid: pid, windowID: id),
+              windows.setFrame(ax, to: frame) != .unresponsive
+        else {
+            // One timeout per press is enough: this runs on every drag event.
+            unresponsive.insert(id)
+            return
+        }
         layout.updateFrame(id, frame: frame)
     }
 
@@ -1061,6 +1072,7 @@ final class DragProcessor {
         dragActive = false
         restoredThisDrag = false
         detachedEntry = nil
+        unresponsive.removeAll()
         candidate = nil
         mode = .idle
         hud.hide()
