@@ -104,7 +104,10 @@ final class MagnetTests: XCTestCase {
 }
 
 final class ExpansionTests: XCTestCase {
-    private let store = TestDefaults()
+    private var store: TestDefaults!
+
+    override func setUp() { store = TestDefaults() }
+    override func tearDown() { store = nil }
 
     func testAFreeEdgeExpandsIntoTheVoidBesideIt() throws {
         let fx = try ScreenFixture(settings: store.settings)
