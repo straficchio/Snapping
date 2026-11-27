@@ -101,6 +101,7 @@ The menu bar item contains:
   ⌃⌥⇧⌘S).
 - **Bring to Center** — shows its global shortcut (default ⌃⌥⇧⌘T).
 - **Settings…** (⌘,) — opens the settings window, always centered on screen.
+- **Check macOS Tiling Settings…**: runs the check described below on demand.
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
@@ -111,8 +112,9 @@ then press the new combination; Esc cancels, Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
 
-On launch (and from **Check macOS Tiling Settings…** in the menu) Snapping checks
-macOS's own window tiling. If **“Drag windows to left or right edge of screen to
+On macOS 15 and later, on launch, when the drag modifier is changed, and from
+**Check macOS Tiling Settings…** in the menu, Snapping checks macOS's own window
+tiling. If **“Drag windows to left or right edge of screen to
 tile”** is on, it warns with instructions to disable it (System Settings →
 Desktop & Dock → Windows); if the drag modifier involves Option and **“Hold
 option key while dragging windows to tile”** is on, it warns about that too.
@@ -139,6 +141,7 @@ menu-bar symbol is unchanged.
 | `Geometry.swift` | CG ↔ AppKit coordinate conversion |
 | `AppDelegate.swift` | menu bar item, menu, hot key wiring, permission timer |
 | `Log.swift` | debug log file |
+| `SystemTiling.swift` | reads the macOS window tiling switches |
 | `AppInfo.swift`, `Haptics.swift`, `main.swift` | version, haptic feedback, entry point |
 
 ## Debugging
