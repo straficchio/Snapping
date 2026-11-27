@@ -492,25 +492,10 @@ final class DragProcessor {
             return true
 
         case .centerResize(let edges, let startFrame, let startMouse, let work):
-            let c = CGPoint(x: startFrame.midX, y: startFrame.midY)
-            var size = startFrame.size
-            for edge in edges {
-                let d = (edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y).rounded()
-                if edge.isHorizontal {
-                    let proposed = edge == .right ? startFrame.width + 2 * d : startFrame.width - 2 * d
-                    let limit = 2 * min(c.x - work.minX, work.maxX - c.x)
-                    size.width = ResizeGeometry.centeredLength(
-                        proposed: proposed, start: startFrame.width,
-                        minimum: settings.minWindowWidth, limit: limit)
-                } else {
-                    let proposed = edge == .bottom ? startFrame.height + 2 * d : startFrame.height - 2 * d
-                    let limit = 2 * min(c.y - work.minY, work.maxY - c.y)
-                    size.height = ResizeGeometry.centeredLength(
-                        proposed: proposed, start: startFrame.height,
-                        minimum: settings.minWindowHeight, limit: limit)
-                }
-            }
-            let frame = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+            let frame = ResizeGeometry.centerResized(
+                start: startFrame, edges: edges,
+                drag: CGVector(dx: (location.x - startMouse.x).rounded(), dy: (location.y - startMouse.y).rounded()),
+                work: work, minSize: minSize)
             applyFrame(id: target.windowID, frame: frame, whileDragging: true)
             return true
 
@@ -999,20 +984,7 @@ final class DragProcessor {
         unresponsive.removeAll()   // a single action, not a drag: every window is written
         let work = workArea(around: live)
         guard work.width > 0, work.height > 0 else { return }
-        let g = settings.gap
-        // The boundary between windows sits half a gap beyond the window edge.
-        let seam: CGFloat
-        switch edge {
-        case .right:  seam = live.maxX + g / 2
-        case .left:   seam = live.minX - g / 2
-        case .bottom: seam = live.maxY + g / 2
-        case .top:    seam = live.minY - g / 2
-        }
-        let origin = edge.isHorizontal ? work.minX : work.minY
-        let span = edge.isHorizontal ? work.width : work.height
-        let fractions: [CGFloat] = edge.isHorizontal ? [1.0 / 3.0, 0.5, 2.0 / 3.0] : [0.5]
-        guard let line = fractions.map({ origin + $0 * span })
-            .min(by: { abs($0 - seam) < abs($1 - seam) }) else { return }
+        let (seam, line) = ResizeGeometry.stockLine(edge: edge, live: live, work: work, gap: settings.gap)
         guard abs(line - seam) > 0.5 else {
             snapLog("edge snap: \(edge) already on \(line)")
             return

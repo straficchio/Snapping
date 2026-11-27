@@ -274,6 +274,48 @@ enum ResizeGeometry {
         return others.contains { $0.intersects(probe) }
     }
 
+    /// A window resized about its fixed center: each dragged edge moves by
+    /// `drag` and the opposite edge mirrors it.
+    static func centerResized(start startFrame: CGRect, edges: [Edge], drag: CGVector,
+                              work: CGRect, minSize: CGSize) -> CGRect {
+        let c = CGPoint(x: startFrame.midX, y: startFrame.midY)
+        var size = startFrame.size
+        for edge in edges {
+            let d = edge.isHorizontal ? drag.dx : drag.dy
+            if edge.isHorizontal {
+                let proposed = edge == .right ? startFrame.width + 2 * d : startFrame.width - 2 * d
+                let limit = 2 * min(c.x - work.minX, work.maxX - c.x)
+                size.width = centeredLength(proposed: proposed, start: startFrame.width,
+                                            minimum: minSize.width, limit: limit)
+            } else {
+                let proposed = edge == .bottom ? startFrame.height + 2 * d : startFrame.height - 2 * d
+                let limit = 2 * min(c.y - work.minY, work.maxY - c.y)
+                size.height = centeredLength(proposed: proposed, start: startFrame.height,
+                                             minimum: minSize.height, limit: limit)
+            }
+        }
+        return CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// For an edge double-click: where the boundary beside `edge` is now
+    /// (`seam`, half a gap beyond the window edge) and the nearest stock
+    /// division of the work area (`line`): thirds and half across, half down.
+    static func stockLine(edge: Edge, live: CGRect, work: CGRect, gap g: CGFloat) -> (seam: CGFloat, line: CGFloat) {
+        let seam: CGFloat
+        switch edge {
+        case .right:  seam = live.maxX + g / 2
+        case .left:   seam = live.minX - g / 2
+        case .bottom: seam = live.maxY + g / 2
+        case .top:    seam = live.minY - g / 2
+        }
+        let origin = edge.isHorizontal ? work.minX : work.minY
+        let span = edge.isHorizontal ? work.width : work.height
+        let fractions: [CGFloat] = edge.isHorizontal ? [1.0 / 3.0, 0.5, 2.0 / 3.0] : [0.5]
+        let line = fractions.map { origin + $0 * span }
+            .min(by: { abs($0 - seam) < abs($1 - seam) }) ?? seam
+        return (seam, line)
+    }
+
     /// Width or height of a window resized about its center. `limit` is the
     /// room the work area leaves. A window that starts outside either bound
     /// keeps its size until it is dragged back inside.
