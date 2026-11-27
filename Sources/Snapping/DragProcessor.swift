@@ -83,6 +83,7 @@ final class DragProcessor {
     /// Windows whose app did not answer during this press; left alone until
     /// the next one.
     private var unresponsive: Set<CGWindowID> = []
+    private var missedFrames: [CGWindowID: CGRect] = [:]
     /// The edge and empty zone highlighted by the last drag event of a
     /// constrained resize; applied on release.
     private var expansion: (edge: Edge, void: CGRect)?
@@ -185,6 +186,7 @@ final class DragProcessor {
         restoredThisDrag = false
         detachedEntry = nil
         unresponsive.removeAll()
+        missedFrames.removeAll()
         expansion = nil
         candidate = nil
         mode = .idle
@@ -476,11 +478,15 @@ final class DragProcessor {
         guard !settings.modifier.isHeld(in: flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
+            unresponsive.removeAll()
+            missedFrames.removeAll()
             for (id, f) in startFrames { applyFrame(id: id, frame: f) }
             mode = .swallowing
             clearCandidate()
             zoneMap.hide()
         case .centerResize(_, let startFrame, _, _), .zoneEdgeResize(_, let startFrame):
+            unresponsive.removeAll()
+            missedFrames.removeAll()
             if let target { applyFrame(id: target.windowID, frame: startFrame) }
             mode = .swallowing
             clearCandidate()
@@ -500,6 +506,7 @@ final class DragProcessor {
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, let work):
+            settleMissedFrames()
             // Release inside empty space: expand into the highlighted zone.
             if let target, let primary = startFrames[target.windowID], let expansion {
                 // The other edge of a corner drag stays where it was dragged.
@@ -520,6 +527,7 @@ final class DragProcessor {
             resetDrag()
             return true
         case .centerResize, .zoneEdgeResize:
+            settleMissedFrames()
             Haptics.levelChange()
             resetDrag()
             return true
@@ -970,16 +978,30 @@ final class DragProcessor {
     // MARK: Helpers
 
     private func applyFrame(id: CGWindowID, frame: CGRect) {
-        guard !unresponsive.contains(id) else { return }
+        // One timeout per window is enough while dragging: this runs on every
+        // event. The frame it misses is sent once more when the resize ends.
+        guard !unresponsive.contains(id) else {
+            missedFrames[id] = frame
+            return
+        }
         let pid = layout.entries[id]?.pid ?? target?.pid
-        guard let pid, let ax = windows.axElement(pid: pid, windowID: id),
-              windows.setFrame(ax, to: frame) != .unresponsive
-        else {
-            // One timeout per press is enough: this runs on every drag event.
+        guard let pid, let ax = windows.axElement(pid: pid, windowID: id) else {
             unresponsive.insert(id)
             return
         }
+        if windows.setFrame(ax, to: frame) == .unresponsive {
+            unresponsive.insert(id)
+        }
+        // Writes that timed out are still carried out by the app later.
         layout.updateFrame(id, frame: frame)
+    }
+
+    /// Give the windows skipped during a resize the last frame meant for them.
+    private func settleMissedFrames() {
+        let missed = missedFrames
+        missedFrames.removeAll()
+        unresponsive.removeAll()
+        for (id, frame) in missed { applyFrame(id: id, frame: frame) }
     }
 
     /// Show the screen's zone map, including the computed void variants.
@@ -1028,6 +1050,7 @@ final class DragProcessor {
         restoredThisDrag = false
         detachedEntry = nil
         unresponsive.removeAll()
+        missedFrames.removeAll()
         expansion = nil
         candidate = nil
         mode = .idle
