@@ -513,8 +513,15 @@ final class DragProcessor {
         else { return }
         windows.setFrame(ax, to: b.frame)
         windows.setFrame(bAX, to: a.frame)
-        layout.updateFrame(target.windowID, frame: b.frame)
-        layout.updateFrame(otherID, frame: a.frame)
+        // The regions are exchanged, and with them the displays they are on.
+        var movedA = a
+        movedA.frame = b.frame
+        movedA.screenID = b.screenID
+        var movedB = b
+        movedB.frame = a.frame
+        movedB.screenID = a.screenID
+        layout.register(movedA)
+        layout.register(movedB)
     }
 
     /// The tiled window becomes free and takes the exact position and size the

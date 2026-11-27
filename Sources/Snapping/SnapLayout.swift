@@ -12,7 +12,7 @@ struct SnapEntry {
     let windowID: CGWindowID
     var frame: CGRect            // current region (CG coordinates, gaps applied)
     let originalFrame: CGRect    // pre-snap frame, restored when dragged away
-    let screenID: CGDirectDisplayID
+    var screenID: CGDirectDisplayID
     var placement: Placement = .tiled
     /// State to undo a centering on a second modifier-double-click: the frame
     /// and whether the window was tiled before being centered.
