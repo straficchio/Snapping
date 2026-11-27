@@ -95,8 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
                 startFailed = !started
             } else if !self.processor.isTapEnabled {
-                snapLog("event tap was disabled, enabling it again")
+                // Switch it back on; if that has no effect, build a new one.
                 self.processor.resumeTap()
+                if !self.processor.isTapEnabled { _ = self.processor.start() }
+                if self.processor.isTapEnabled { snapLog("event tap was disabled, enabled again") }
             }
         }
     }
