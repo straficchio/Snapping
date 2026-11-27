@@ -50,6 +50,16 @@ final class SnapAllPlannerTests: XCTestCase {
         }
     }
 
+    /// The result order is the order in which windows are moved.
+    func testAssignmentsAreInOrderOfMatchQuality() {
+        let exact = zones[4]                                   // right third, top
+        let close = zones[1].insetBy(dx: 10, dy: 10)           // near the left third, top
+        let rough = CGRect(x: 60, y: 520, width: 300, height: 300)   // loosely the left third, bottom
+        let result = SnapAllPlanner.assign([window(1, rough), window(2, close), window(3, exact)], gap: gap)
+        XCTAssertEqual(result.map(\.id), [3, 2, 1])
+        assertRect(result.last?.frame, zones[2])
+    }
+
     func testAssignedZonesNeverOverlapAndSomeWindowsStayFree() {
         let big = work.insetBy(dx: 20, dy: 20)
         let result = assign((1...6).map { window(CGWindowID($0), big.offsetBy(dx: CGFloat($0), dy: 0)) })
