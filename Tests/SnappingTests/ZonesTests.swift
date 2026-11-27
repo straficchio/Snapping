@@ -271,6 +271,35 @@ final class ZoneCandidateTests: XCTestCase {
                                        width: right.minX - left.maxX - 2 * fx.gap, height: fx.work.height))
     }
 
+    func testVoidsFollowEveryChangeOfTheirInputs() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let layout = SnapLayout()
+        func count(visible: CGRect? = nil) -> Int {
+            Zones.voids(screenID: fx.screenID, layout: layout, visible: visible ?? fx.visible, settings: settings).count
+        }
+        XCTAssertEqual(count(), 0)
+        layout.register(fx.tile(100, fx.zone(width: 2, side: 0, height: 0)))
+        XCTAssertEqual(count(), 1)
+        XCTAssertEqual(count(), 1)
+        layout.updateFrame(100, frame: fx.zone(width: 1, side: 0, height: 1))
+        XCTAssertEqual(count(), 2)
+        // A larger gap moves every void although the layout did not change.
+        let before = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        settings.gap = 24
+        let after = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        XCTAssertNotEqual(before, after)
+        settings.gap = fx.gap
+        // So does a different visible frame (Dock shown, resolution changed).
+        let shorter = CGRect(x: fx.visible.minX, y: fx.visible.minY, width: fx.visible.width, height: fx.visible.height - 80)
+        let moved = Zones.voids(screenID: fx.screenID, layout: layout, visible: shorter, settings: settings)
+        XCTAssertNotEqual(before, moved)
+        layout.remove(100)
+        XCTAssertEqual(count(), 0)
+        layout.register(fx.tile(100, fx.zone(width: 2, side: 0, height: 0)))
+        layout.prune(liveIDs: [])
+        XCTAssertEqual(count(), 0)
+    }
+
     func testNoVoidsWithoutTilesOrWhenTheScreenIsCovered() throws {
         let fx = try ScreenFixture(settings: settings)
         let layout = SnapLayout()

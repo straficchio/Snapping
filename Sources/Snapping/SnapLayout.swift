@@ -24,7 +24,24 @@ struct SnapEntry {
 /// Regions are what split candidates operate on, and neighbors are resized
 /// when a region is split or a shared edge is dragged.
 final class SnapLayout {
-    private(set) var entries: [CGWindowID: SnapEntry] = [:]
+    private(set) var entries: [CGWindowID: SnapEntry] = [:] {
+        didSet { voidCache.removeAll() }
+    }
+
+    /// Void rectangles per screen. The search is costly and runs on drag
+    /// events, while its inputs (the entries, the gap, the screen's visible
+    /// frame) rarely change between two of them.
+    private var voidCache: [CGDirectDisplayID: (gap: CGFloat, visible: CGRect, rects: [CGRect])] = [:]
+
+    func voids(on screenID: CGDirectDisplayID, gap: CGFloat, visible: CGRect,
+               compute: () -> [CGRect]) -> [CGRect] {
+        if let cached = voidCache[screenID], cached.gap == gap, cached.visible == visible {
+            return cached.rects
+        }
+        let rects = compute()
+        voidCache[screenID] = (gap, visible, rects)
+        return rects
+    }
 
     func isTiled(_ id: CGWindowID) -> Bool {
         entries[id]?.placement == .tiled

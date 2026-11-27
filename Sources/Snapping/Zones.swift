@@ -207,6 +207,13 @@ enum Zones {
     /// maximal-rectangle search over uncovered strips.
     private static func voidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
                                   visible: CGRect, settings: Settings) -> [CGRect] {
+        layout.voids(on: screenID, gap: settings.gap, visible: visible) {
+            searchVoidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        }
+    }
+
+    private static func searchVoidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
+                                        visible: CGRect, settings: Settings) -> [CGRect] {
         let g = settings.gap
         let work = visible.insetBy(dx: g, dy: g)
         guard work.width > 0, work.height > 0 else { return [] }
