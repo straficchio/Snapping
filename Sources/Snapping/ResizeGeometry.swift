@@ -33,6 +33,24 @@ enum ResizeGeometry {
         return min(max(raw, lo), hi)
     }
 
+    /// The grid line a free edge snaps to, if one is within `tolerance` of
+    /// where the edge would be. A right or bottom edge only snaps to lines
+    /// where zones end, a left or top edge to lines where zones start: the
+    /// two lines of a seam are one gap apart and only one of them leaves the
+    /// window aligned with the grid.
+    static func magnetLine(edge: Edge, proposed: CGFloat, zones: [CGRect], tolerance: CGFloat) -> CGFloat? {
+        let lines: [CGFloat]
+        switch edge {
+        case .right:  lines = zones.map(\.maxX)
+        case .left:   lines = zones.map(\.minX)
+        case .bottom: lines = zones.map(\.maxY)
+        case .top:    lines = zones.map(\.minY)
+        }
+        guard let nearest = lines.min(by: { abs($0 - proposed) < abs($1 - proposed) }),
+              abs(nearest - proposed) <= tolerance else { return nil }
+        return nearest
+    }
+
     /// Width or height of a window resized about its center. `limit` is the
     /// room the work area leaves. A window that starts outside either bound
     /// keeps its size until it is dragged back inside.

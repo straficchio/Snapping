@@ -66,3 +66,39 @@ final class ClampedDeltaTests: XCTestCase {
         XCTAssertEqual(ResizeGeometry.centeredLength(proposed: 260, start: 150, minimum: 200, limit: 800), 260)
     }
 }
+
+final class MagnetTests: XCTestCase {
+    private let zones = Zones.gridZones(work: CGRect(x: 8, y: 33, width: 1424, height: 859), gap: 8)
+
+    private func line(_ edge: DragProcessor.Edge, _ proposed: CGFloat) -> CGFloat? {
+        ResizeGeometry.magnetLine(edge: edge, proposed: proposed, zones: zones, tolerance: 10)
+    }
+
+    /// The half seam is the pair 716 (end of the left half) and 724 (start of
+    /// the right half).
+    func testEachEdgeSnapsToItsOwnLineOfASeam() throws {
+        XCTAssertEqual(try XCTUnwrap(line(.right, 712)), 716, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(line(.right, 725)), 716, accuracy: 0.001)
+        XCTAssertNil(line(.right, 727))
+        XCTAssertEqual(try XCTUnwrap(line(.left, 728)), 724, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(line(.left, 715)), 724, accuracy: 0.001)
+        XCTAssertNil(line(.left, 713))
+        XCTAssertEqual(try XCTUnwrap(line(.bottom, 455)), 458.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(line(.top, 470)), 466.5, accuracy: 0.001)
+    }
+
+    func testOuterLinesAndTolerance() throws {
+        XCTAssertEqual(try XCTUnwrap(line(.right, 1425)), 1432, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(line(.left, 12)), 8, accuracy: 0.001)
+        XCTAssertNil(line(.right, 600))
+        XCTAssertNil(line(.bottom, 300))
+    }
+
+    func testWithoutAGapBothEdgesShareTheLine() throws {
+        let flush = Zones.gridZones(work: CGRect(x: 0, y: 0, width: 1200, height: 800), gap: 0)
+        for edge in [DragProcessor.Edge.left, .right] {
+            let found = ResizeGeometry.magnetLine(edge: edge, proposed: 596, zones: flush, tolerance: 10)
+            XCTAssertEqual(try XCTUnwrap(found), 600, accuracy: 0.001)
+        }
+    }
+}
