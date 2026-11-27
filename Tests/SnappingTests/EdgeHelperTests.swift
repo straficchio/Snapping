@@ -94,3 +94,69 @@ final class EdgeHelperTests: XCTestCase {
         assertRect(align(.bottom, near), CGRect(x: 100, y: 200, width: 400, height: 120))
     }
 }
+
+final class CenterResizeTests: XCTestCase {
+    private let work = CGRect(x: 8, y: 33, width: 1424, height: 859)
+    private let minSize = CGSize(width: 200, height: 120)
+    private let start = CGRect(x: 420, y: 262.5, width: 600, height: 400)   // centered on the work area
+
+    private func resized(_ edges: [Edge], dx: CGFloat = 0, dy: CGFloat = 0) -> CGRect {
+        ResizeGeometry.centerResized(start: start, edges: edges, drag: CGVector(dx: dx, dy: dy),
+                                     work: work, minSize: minSize)
+    }
+
+    func testEachEdgeMirrorsAboutTheCenter() {
+        assertRect(resized([.right], dx: 50), CGRect(x: 370, y: 262.5, width: 700, height: 400))
+        assertRect(resized([.left], dx: 50), CGRect(x: 470, y: 262.5, width: 500, height: 400))
+        assertRect(resized([.bottom], dy: 30), CGRect(x: 420, y: 232.5, width: 600, height: 460))
+        assertRect(resized([.top], dy: 30), CGRect(x: 420, y: 292.5, width: 600, height: 340))
+        // A horizontal edge ignores vertical movement.
+        assertRect(resized([.right], dy: 80), start)
+    }
+
+    func testACornerChangesBothDimensions() {
+        assertRect(resized([.right, .bottom], dx: 50, dy: 30), CGRect(x: 370, y: 232.5, width: 700, height: 460))
+    }
+
+    func testLimits() {
+        assertRect(resized([.left], dx: 1000), CGRect(x: 620, y: 262.5, width: 200, height: 400))
+        assertRect(resized([.top], dy: 1000), CGRect(x: 420, y: 402.5, width: 600, height: 120))
+        assertRect(resized([.right], dx: 5000), CGRect(x: 8, y: 262.5, width: 1424, height: 400))
+        assertRect(resized([.bottom], dy: 5000), CGRect(x: 420, y: 33, width: 600, height: 859))
+    }
+}
+
+final class StockLineTests: XCTestCase {
+    private let work = CGRect(x: 8, y: 33, width: 1424, height: 859)
+
+    private func stock(_ edge: Edge, _ live: CGRect) -> (seam: CGFloat, line: CGFloat) {
+        ResizeGeometry.stockLine(edge: edge, live: live, work: work, gap: 8)
+    }
+
+    func testTheSeamIsHalfAGapBeyondTheEdge() {
+        let live = CGRect(x: 8, y: 33, width: 600, height: 400)
+        XCTAssertEqual(stock(.right, live).seam, 612)
+        XCTAssertEqual(stock(.left, live).seam, 4)
+        XCTAssertEqual(stock(.bottom, live).seam, 437)
+        XCTAssertEqual(stock(.top, live).seam, 29)
+    }
+
+    func testNearestDivision() {
+        func line(_ edge: Edge, maxX: CGFloat) -> CGFloat {
+            stock(edge, CGRect(x: 8, y: 33, width: maxX - 8, height: 400)).line
+        }
+        XCTAssertEqual(line(.right, maxX: 500), 8 + 1424 / 3, accuracy: 0.001)
+        XCTAssertEqual(line(.right, maxX: 650), 720, accuracy: 0.001)
+        XCTAssertEqual(line(.right, maxX: 900), 8 + 2 * 1424 / 3, accuracy: 0.001)
+        XCTAssertEqual(line(.right, maxX: 1400), 8 + 2 * 1424 / 3, accuracy: 0.001)
+        // Vertical edges only have the half.
+        XCTAssertEqual(stock(.bottom, CGRect(x: 8, y: 33, width: 600, height: 100)).line, 462.5, accuracy: 0.001)
+        XCTAssertEqual(stock(.top, CGRect(x: 8, y: 800, width: 600, height: 92)).line, 462.5, accuracy: 0.001)
+    }
+
+    func testATileOnTheGridIsAlreadyOnItsLine() {
+        let half = Zones.gridZones(work: work, gap: 8)[6]
+        let s = stock(.right, half)
+        XCTAssertEqual(s.seam, s.line, accuracy: 0.001)
+    }
+}
