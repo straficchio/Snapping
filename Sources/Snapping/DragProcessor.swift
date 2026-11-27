@@ -482,6 +482,9 @@ final class DragProcessor {
               let ax = axElement(for: target)
         else {
             snapLog("mouseUp no-commit (target=\(target != nil) modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil))")
+            // The move may not have shown during the drag: a single jump, or
+            // the modifier released just before the button.
+            if let target, dragActive { detachIfMoved(target, at: location) }
             return false
         }
         snapLog("commit \(candidate.kind) -> \(candidate.frame)")
