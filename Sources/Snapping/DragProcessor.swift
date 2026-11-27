@@ -130,15 +130,16 @@ final class DragProcessor {
     // MARK: Mouse down
 
     private func mouseDown(at location: CGPoint, flags: CGEventFlags) -> Bool {
-        target = windows.window(at: location)
+        let snapshot = windows.snapshot()
+        target = snapshot.window(at: location)
         targetAX = nil
         startLocation = location
         dragActive = false
         restoredThisDrag = false
         candidate = nil
         mode = .idle
-        if target != nil {
-            layout.prune(liveIDs: windows.onScreenWindowIDs())
+        if !layout.entries.isEmpty {
+            layout.prune(liveIDs: snapshot.liveIDs)
         }
         snapLog("mouseDown at (\(Int(location.x)), \(Int(location.y))) target=\(target.map { "\($0.ownerName)#\($0.windowID)" } ?? "nil")")
 
@@ -172,7 +173,7 @@ final class DragProcessor {
         // Modifier pressed on (or near) a window edge → a resize mode.
         if modifierHeld {
             var edges = target.map { edgeHits(in: $0.frame, at: location, band: settings.edgeBand) } ?? []
-            if edges.isEmpty, let (info, nearEdges) = nearestResizeTarget(at: location) {
+            if edges.isEmpty, let (info, nearEdges) = nearestResizeTarget(at: location, in: snapshot) {
                 // The point fell in a gap seam between tiles or just outside a
                 // frame: adopt the nearest window edge instead.
                 target = info
@@ -602,7 +603,8 @@ final class DragProcessor {
     /// (best-matching windows pick first). Windows with no zone left stay free.
     func snapAllWindows() {
         guard settings.snappingEnabled else { return }
-        layout.prune(liveIDs: windows.onScreenWindowIDs())
+        let snapshot = windows.snapshot()
+        layout.prune(liveIDs: snapshot.liveIDs)
 
         struct Job {
             let info: WindowInfo
@@ -614,7 +616,7 @@ final class DragProcessor {
         }
 
         var jobs: [Job] = []
-        for info in windows.allWindows() {
+        for info in snapshot.windows {
             guard info.frame.width > 80, info.frame.height > 60,
                   let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
                   let screen = Geometry.screen(containing: CGPoint(x: info.frame.midX, y: info.frame.midY))
@@ -772,10 +774,10 @@ final class DragProcessor {
 
     /// Fallback for presses in gap seams or just outside frames: nearest
     /// window edge within an expanded band.
-    private func nearestResizeTarget(at p: CGPoint) -> (WindowInfo, [Edge])? {
+    private func nearestResizeTarget(at p: CGPoint, in snapshot: WindowSnapshot) -> (WindowInfo, [Edge])? {
         let band = settings.edgeBand + max(settings.gap, 6)
         var best: (WindowInfo, [Edge], CGFloat)?
-        for info in windows.allWindows() where info.frame.width >= 100 && info.frame.height >= 60 {
+        for info in snapshot.windows where info.frame.width >= 100 && info.frame.height >= 60 {
             let edges = edgeHits(in: info.frame, at: p, band: band)
             guard !edges.isEmpty else { continue }
             let d = edges.map { edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude

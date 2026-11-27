@@ -12,6 +12,21 @@ struct WindowInfo {
     let frame: CGRect          // CG coordinates (top-left origin)
     let title: String
     let ownerName: String
+    var alpha: Double = 1
+}
+
+/// One reading of the on-screen window list, shared by everything a single
+/// mouse down needs so the list is queried once.
+struct WindowSnapshot {
+    /// Normal (layer 0) windows of other apps, front to back.
+    let windows: [WindowInfo]
+    /// Every on-screen window of other apps, any layer.
+    let liveIDs: Set<CGWindowID>
+
+    /// Topmost visible normal window under the point.
+    func window(at point: CGPoint) -> WindowInfo? {
+        windows.first { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.contains(point) }
+    }
 }
 
 /// Window inventory + frame control.
@@ -35,69 +50,39 @@ final class WindowSystem {
         "Snapping",
     ]
 
-    private func isSnappableWindow(pid: pid_t, owner: String) -> Bool {
-        guard pid != ownPID else { return false }
-        guard !Self.excludedOwners.contains(owner) else { return false }
-        if let app = NSRunningApplication(processIdentifier: pid),
-           app.activationPolicy == .prohibited {
-            return false
-        }
-        return true
-    }
+    static let minVisibleAlpha = 0.05
 
-    /// Front-to-back list of normal on-screen windows (current Space only),
-    /// excluding system helpers (see `excludedOwners`).
-    private func onScreenWindows() -> [[String: Any]] {
+    func snapshot() -> WindowSnapshot {
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         let raw = (CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]]) ?? []
-        return raw.filter { info in
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                  let owner = info[kCGWindowOwnerName as String] as? String
-            else { return false }
-            return isSnappableWindow(pid: pid, owner: owner)
-        }
-    }
-
-    /// Topmost normal window under the point — the window a drag starting here
-    /// will move. Skips our own process (status item / HUD).
-    func window(at point: CGPoint) -> WindowInfo? {
-        for info in onScreenWindows() {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let wid = info[kCGWindowNumber as String] as? CGWindowID,
-                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: boundsDict),
-                  frame.contains(point)
+        var windows: [WindowInfo] = []
+        var liveIDs: Set<CGWindowID> = []
+        var prohibited: [pid_t: Bool] = [:]
+        for info in raw {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  let owner = info[kCGWindowOwnerName as String] as? String,
+                  !Self.excludedOwners.contains(owner),
+                  let wid = info[kCGWindowNumber as String] as? CGWindowID
             else { continue }
-            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.05 { continue }
-            return WindowInfo(
-                pid: pid,
-                windowID: wid,
-                frame: frame,
-                title: info[kCGWindowName as String] as? String ?? "",
-                ownerName: info[kCGWindowOwnerName as String] as? String ?? ""
-            )
-        }
-        return nil
-    }
-
-    func onScreenWindowIDs() -> Set<CGWindowID> {
-        Set(onScreenWindows().compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
-    }
-
-    /// All normal on-screen windows, front to back.
-    func allWindows() -> [WindowInfo] {
-        onScreenWindows().compactMap { info in
+            let isProhibited = prohibited[pid] ?? {
+                let value = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .prohibited
+                prohibited[pid] = value
+                return value
+            }()
+            guard !isProhibited else { continue }
+            liveIDs.insert(wid)
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let wid = info[kCGWindowNumber as String] as? CGWindowID,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: boundsDict)
-            else { return nil }
-            return WindowInfo(pid: pid, windowID: wid, frame: frame,
-                              title: info[kCGWindowName as String] as? String ?? "",
-                              ownerName: info[kCGWindowOwnerName as String] as? String ?? "")
+            else { continue }
+            windows.append(WindowInfo(
+                pid: pid, windowID: wid, frame: frame,
+                title: info[kCGWindowName as String] as? String ?? "",
+                ownerName: owner,
+                alpha: info[kCGWindowAlpha as String] as? Double ?? 1
+            ))
         }
+        return WindowSnapshot(windows: windows, liveIDs: liveIDs)
     }
 
     // MARK: Accessibility
