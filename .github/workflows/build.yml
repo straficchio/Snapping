@@ -34,7 +34,8 @@ jobs:
 
       - name: Package
         run: |
-          NAME="Snapping-${GITHUB_REF_NAME:-dev}"
+          REF="${GITHUB_REF_NAME:-dev}"
+          NAME="Snapping-$(printf '%s' "$REF" | LC_ALL=C tr -c 'A-Za-z0-9._-' '-')"
           ditto -c -k --keepParent .build/ci/Snapping.app "${NAME}.zip"
           echo "ARTIFACT=${NAME}" >> "$GITHUB_ENV"
 
