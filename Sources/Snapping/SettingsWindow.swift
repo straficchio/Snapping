@@ -298,6 +298,10 @@ final class ShortcutRecorder: NSButton {
                 ) { [weak self] _ in self?.stopRecording() })
             }
         }
+        // Also covers a window that never became key.
+        windowObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.stopRecording() })
         title = "Press keys…"
         onRecordingChanged?(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
