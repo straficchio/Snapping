@@ -33,6 +33,18 @@ final class DragProcessor {
                                startMouse: CGPoint, work: CGRect)
         case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
         case zoneEdgeResize(edges: [Edge], startFrame: CGRect)
+        /// The press was swallowed and the interaction is over: keep
+        /// swallowing until the button is released.
+        case swallowing
+    }
+
+    /// True when the mouse down of the current press was swallowed, so every
+    /// later event of the press must be swallowed too.
+    private var pressIsSwallowed: Bool {
+        switch mode {
+        case .constrainedResize, .centerResize, .zoneEdgeResize, .swallowing: return true
+        case .idle, .body, .passthrough: return false
+        }
     }
 
     private let settings = Settings.shared
@@ -177,6 +189,8 @@ final class DragProcessor {
                 centerFreeWindow(target)
             }
             lastClick = nil
+            lastEdgeClick = nil
+            mode = .swallowing
             return true   // swallow: suppress the native double-click zoom
         }
         lastClick = (now, location, target?.windowID)
@@ -201,9 +215,12 @@ final class DragProcessor {
                 if let last = lastEdgeClick,
                    now - last.time < NSEvent.doubleClickInterval,
                    last.windowID == target.windowID,
-                   hypot(location.x - last.point.x, location.y - last.point.y) < 5 {
+                   hypot(location.x - last.point.x, location.y - last.point.y) < 5,
+                   layout.isTiled(target.windowID) {
                     snapEdgeToStock(edge: last.edge, target: target, live: live)
                     lastEdgeClick = nil
+                    lastClick = nil
+                    mode = .swallowing
                     return true
                 }
                 lastEdgeClick = (now, location, target.windowID, nearest)
@@ -259,7 +276,7 @@ final class DragProcessor {
     // MARK: Drag
 
     private func mouseDragged(to location: CGPoint, flags: CGEventFlags) -> Bool {
-        guard let target else { return false }
+        guard let target else { return pressIsSwallowed }
         switch mode {
         case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let emptyTargets, let startMouse, let work):
             var deltas: [Edge: CGFloat] = [:]
@@ -395,6 +412,9 @@ final class DragProcessor {
             }
             return false
 
+        case .swallowing:
+            return true
+
         case .idle, .passthrough:
             return false
         }
@@ -427,12 +447,12 @@ final class DragProcessor {
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _):
             for (id, f) in startFrames { applyFrame(id: id, frame: f) }
-            mode = .idle
+            mode = .swallowing
             clearCandidate()
             zoneMap.hide()
         case .centerResize(_, let startFrame, _, _), .zoneEdgeResize(_, let startFrame):
             if let target { applyFrame(id: target.windowID, frame: startFrame) }
-            mode = .idle
+            mode = .swallowing
             clearCandidate()
             zoneMap.hide()
         case .body:
@@ -440,7 +460,7 @@ final class DragProcessor {
                 clearCandidate()
                 zoneMap.hide()
             }
-        case .idle, .passthrough:
+        case .idle, .passthrough, .swallowing:
             break
         }
     }
@@ -472,6 +492,9 @@ final class DragProcessor {
             return true
         case .centerResize, .zoneEdgeResize:
             Haptics.levelChange()
+            resetDrag()
+            return true
+        case .swallowing:
             resetDrag()
             return true
         case .idle, .passthrough:
