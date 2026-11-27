@@ -22,10 +22,22 @@ struct WindowSnapshot {
     let windows: [WindowInfo]
     /// Every on-screen window of other apps, any layer.
     let liveIDs: Set<CGWindowID>
+    /// Our own normal windows, each with the number of `windows` in front of it.
+    let ownWindows: [(inFront: Int, frame: CGRect)]
 
     /// Topmost visible normal window under the point.
     func window(at point: CGPoint) -> WindowInfo? {
-        windows.first { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.contains(point) }
+        hitIndex(at: point).map { windows[$0] }
+    }
+
+    /// True when one of our own windows is what the user sees at the point.
+    func isCoveredByOwnWindow(_ point: CGPoint) -> Bool {
+        let hit = hitIndex(at: point) ?? windows.count
+        return ownWindows.contains { $0.inFront <= hit && $0.frame.contains(point) }
+    }
+
+    private func hitIndex(at point: CGPoint) -> Int? {
+        windows.firstIndex { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.contains(point) }
     }
 }
 
@@ -57,10 +69,19 @@ final class WindowSystem {
         let raw = (CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]]) ?? []
         var windows: [WindowInfo] = []
         var liveIDs: Set<CGWindowID> = []
+        var ownWindows: [(inFront: Int, frame: CGRect)] = []
         var prohibited: [pid_t: Bool] = [:]
         for info in raw {
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let owner = info[kCGWindowOwnerName as String] as? String,
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            if pid == ownPID {
+                if info[kCGWindowLayer as String] as? Int == 0,
+                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                   let frame = CGRect(dictionaryRepresentation: boundsDict) {
+                    ownWindows.append((windows.count, frame))
+                }
+                continue
+            }
+            guard let owner = info[kCGWindowOwnerName as String] as? String,
                   !Self.excludedOwners.contains(owner),
                   let wid = info[kCGWindowNumber as String] as? CGWindowID
             else { continue }
@@ -82,7 +103,16 @@ final class WindowSystem {
                 alpha: info[kCGWindowAlpha as String] as? Double ?? 1
             ))
         }
-        return WindowSnapshot(windows: windows, liveIDs: liveIDs)
+        return WindowSnapshot(windows: windows, liveIDs: liveIDs, ownWindows: ownWindows)
+    }
+
+    /// Current bounds of one window as the window server reports them, without
+    /// calling into the owning app. Nil when the window is not on screen.
+    func liveFrame(of windowID: CGWindowID) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let boundsDict = list.first?[kCGWindowBounds as String] as? NSDictionary
+        else { return nil }
+        return CGRect(dictionaryRepresentation: boundsDict)
     }
 
     // MARK: Accessibility

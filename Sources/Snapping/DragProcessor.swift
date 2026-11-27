@@ -141,6 +141,13 @@ final class DragProcessor {
         if !layout.entries.isEmpty {
             layout.prune(liveIDs: snapshot.liveIDs)
         }
+        // A press on one of our own windows must not act on the window beneath.
+        if snapshot.isCoveredByOwnWindow(location) {
+            target = nil
+            lastClick = nil
+            mode = .passthrough
+            return false
+        }
         snapLog("mouseDown at (\(Int(location.x)), \(Int(location.y))) target=\(target.map { "\($0.ownerName)#\($0.windowID)" } ?? "nil")")
 
         let modifierHeld = settings.modifier.isHeld(in: flags)
@@ -380,23 +387,34 @@ final class DragProcessor {
             } else {
                 clearCandidate()
                 zoneMap.hide()
-                // Dragging a snapped window without the modifier detaches it:
-                // restore the pre-snap frame under the cursor if the option is
-                // enabled, otherwise just become free at the current frame.
-                if !restoredThisDrag, layout.entries[target.windowID] != nil {
-                    if settings.restoreOnUnsnap {
-                        restoreOriginalFrame(at: location)
-                    } else {
-                        layout.remove(target.windowID)
-                    }
-                    restoredThisDrag = true
-                }
+                detachIfMoved(target, at: location)
             }
             return false
 
         case .idle, .passthrough:
             return false
         }
+    }
+
+    /// Dragging a snapped window without the modifier detaches it: restore the
+    /// pre-snap frame under the cursor if the option is enabled, otherwise just
+    /// become free at the current frame. Only a window that has really moved
+    /// counts: a drag inside its content, or on something above it, does not.
+    /// A window resized natively leaves the layout and keeps its new size.
+    private func detachIfMoved(_ target: WindowInfo, at location: CGPoint) {
+        guard !restoredThisDrag, layout.entries[target.windowID] != nil,
+              let live = windows.liveFrame(of: target.windowID) else { return }
+        let start = target.frame
+        let tolerance: CGFloat = 1
+        let resized = abs(live.width - start.width) > tolerance || abs(live.height - start.height) > tolerance
+        let moved = abs(live.minX - start.minX) > tolerance || abs(live.minY - start.minY) > tolerance
+        guard resized || moved else { return }
+        if settings.restoreOnUnsnap, !resized {
+            restoreOriginalFrame(at: location)
+        } else {
+            layout.remove(target.windowID)
+        }
+        restoredThisDrag = true
     }
 
     private func flagsChanged(flags: CGEventFlags) {
@@ -1002,10 +1020,10 @@ final class DragProcessor {
     /// Restore the pre-snap size, anchored proportionally under the cursor so
     /// the window doesn't jump away from the hand.
     private func restoreOriginalFrame(at location: CGPoint) {
-        guard let target,
-              let entry = layout.entries[target.windowID],
-              let ax = axElement(for: target)
-        else { return }
+        guard let target, let entry = layout.entries[target.windowID] else { return }
+        // The window has left its tile whether or not the size can be restored.
+        layout.remove(target.windowID)
+        guard let ax = axElement(for: target) else { return }
         let live = windows.frame(of: ax) ?? target.frame
         let original = entry.originalFrame
         guard live.width > 0, live.height > 0 else { return }
@@ -1014,6 +1032,5 @@ final class DragProcessor {
         let origin = CGPoint(x: location.x - relX * original.width,
                              y: location.y - relY * original.height)
         windows.setFrame(ax, to: CGRect(origin: origin, size: original.size))
-        layout.remove(target.windowID)
     }
 }
