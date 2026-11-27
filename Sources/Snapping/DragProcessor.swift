@@ -374,11 +374,15 @@ final class DragProcessor {
                 if edge.isHorizontal {
                     let proposed = edge == .right ? startFrame.width + 2 * d : startFrame.width - 2 * d
                     let limit = 2 * min(c.x - work.minX, work.maxX - c.x)
-                    size.width = min(max(proposed, settings.minWindowWidth), limit)
+                    size.width = ResizeGeometry.centeredLength(
+                        proposed: proposed, start: startFrame.width,
+                        minimum: settings.minWindowWidth, limit: limit)
                 } else {
                     let proposed = edge == .bottom ? startFrame.height + 2 * d : startFrame.height - 2 * d
                     let limit = 2 * min(c.y - work.minY, work.maxY - c.y)
-                    size.height = min(max(proposed, settings.minWindowHeight), limit)
+                    size.height = ResizeGeometry.centeredLength(
+                        proposed: proposed, start: startFrame.height,
+                        minimum: settings.minWindowHeight, limit: limit)
                 }
             }
             let frame = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
@@ -907,29 +911,9 @@ final class DragProcessor {
     private func clampedResizeDelta(edge: Edge, startFrames: [CGWindowID: CGRect],
                                     neighbors: [CGWindowID], work: CGRect, raw: CGFloat) -> CGFloat {
         guard let target, let a = startFrames[target.windowID] else { return 0 }
-        let minW = settings.minWindowWidth
-        let minH = settings.minWindowHeight
-        let lo: CGFloat
-        let hi: CGFloat
-        switch edge {
-        case .right:
-            lo = minW - a.width
-            hi = min(neighbors.compactMap { id in startFrames[id].map { $0.width - minW } }.min() ?? .greatestFiniteMagnitude,
-                     work.maxX - a.maxX)
-        case .left:
-            hi = a.width - minW
-            lo = max(neighbors.compactMap { id in startFrames[id].map { minW - $0.width } }.max() ?? -.greatestFiniteMagnitude,
-                     work.minX - a.minX)
-        case .top:
-            hi = a.height - minH
-            lo = max(neighbors.compactMap { id in startFrames[id].map { minH - $0.height } }.max() ?? -.greatestFiniteMagnitude,
-                     work.minY - a.minY)
-        case .bottom:
-            lo = minH - a.height
-            hi = min(neighbors.compactMap { id in startFrames[id].map { $0.height - minH } }.min() ?? .greatestFiniteMagnitude,
-                     work.maxY - a.maxY)
-        }
-        return min(max(raw, lo), hi)
+        return ResizeGeometry.clampedDelta(
+            edge: edge, primary: a, neighbors: neighbors.compactMap { startFrames[$0] }, work: work,
+            minSize: CGSize(width: settings.minWindowWidth, height: settings.minWindowHeight), raw: raw)
     }
 
     /// Modifier-double-click on an edge: move the shared boundary to the
