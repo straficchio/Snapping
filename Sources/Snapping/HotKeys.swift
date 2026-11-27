@@ -10,11 +10,10 @@ struct Shortcut: Equatable {
     static let defaultSnapAll = Shortcut(keyCode: kVK_ANSI_S, modifiers: Shortcut.allModifiers, display: "S")
     static let defaultBringToCenter = Shortcut(keyCode: kVK_ANSI_T, modifiers: Shortcut.allModifiers, display: "T")
 
+    static let supportedModifiers: NSEvent.ModifierFlags = [.command, .control, .shift, .option]
+
     /// ⌘⌃⇧⌥
-    static let allModifiers: UInt = {
-        let flags: NSEvent.ModifierFlags = [.command, .control, .shift, .option]
-        return flags.rawValue
-    }()
+    static let allModifiers: UInt = supportedModifiers.rawValue
 
     var modifierFlags: NSEvent.ModifierFlags {
         NSEvent.ModifierFlags(rawValue: modifiers)
@@ -73,10 +72,14 @@ final class HotKeyCenter {
     func register(id: UInt32, shortcut: Shortcut?, action: @escaping () -> Void) {
         unregister(id: id)
         guard let shortcut else { return }
+        guard let keyCode = UInt32(exactly: shortcut.keyCode) else {
+            snapLog("hotkey \(id): key code \(shortcut.keyCode) out of range")
+            return
+        }
         actions[id] = action
         var ref: EventHotKeyRef?
         let hotKeyID = EventHotKeyID(signature: OSType(0x534E_4150), id: id)  // 'SNAP'
-        let status = RegisterEventHotKey(UInt32(shortcut.keyCode),
+        let status = RegisterEventHotKey(keyCode,
                                          shortcut.carbonModifiers,
                                          hotKeyID,
                                          GetApplicationEventTarget(),

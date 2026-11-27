@@ -38,42 +38,92 @@ final class ShortcutTests: XCTestCase {
 }
 
 final class SettingsTests: XCTestCase {
-    private let shortcutKeys = ["snapAll", "bringToCenter"].flatMap {
-        [$0 + "KeyCode", $0 + "Modifiers", $0 + "Display"]
-    }
+    private var store: TestDefaults!
+    private var settings: Settings { store.settings }
+    private var defaults: UserDefaults { store.defaults }
 
-    override func tearDown() {
-        shortcutKeys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
-        super.tearDown()
-    }
+    override func setUp() { store = TestDefaults() }
+    override func tearDown() { store = nil }
 
     func testFixedTuning() {
-        let s = Settings()
-        XCTAssertEqual(s.topEdgeBand, 50)
-        XCTAssertEqual(s.splitBandFraction, 0.25)
-        XCTAssertEqual(s.minWindowWidth, 200)
-        XCTAssertEqual(s.minWindowHeight, 120)
-        XCTAssertEqual(s.edgeBand, 5)
-        XCTAssertEqual(s.snapTolerance, 10)
-        XCTAssertEqual(s.titleBarBand, 30)
-        XCTAssertEqual(s.centerFraction, 0.80)
+        XCTAssertEqual(settings.topEdgeBand, 50)
+        XCTAssertEqual(settings.splitBandFraction, 0.25)
+        XCTAssertEqual(settings.minWindowWidth, 200)
+        XCTAssertEqual(settings.minWindowHeight, 120)
+        XCTAssertEqual(settings.edgeBand, 5)
+        XCTAssertEqual(settings.snapTolerance, 10)
+        XCTAssertEqual(settings.titleBarBand, 30)
+        XCTAssertEqual(settings.centerFraction, 0.80)
+    }
+
+    func testRegisteredDefaults() {
+        XCTAssertEqual(settings.modifier, .command)
+        XCTAssertTrue(settings.restoreOnUnsnap)
+        XCTAssertEqual(settings.gap, 8)
+        XCTAssertEqual(settings.edgeThreshold, 12)
+        XCTAssertFalse(settings.showZoneMap)
+        XCTAssertTrue(settings.snappingEnabled)
+        XCTAssertFalse(settings.snapEdgeToZones)
+    }
+
+    func testEveryGapTheSettingsWindowOffersIsKept() {
+        for gap in [0.0, 4.0, 8.0, 12.0, 16.0, 24.0] {
+            settings.gap = gap
+            XCTAssertEqual(settings.gap, gap)
+        }
+    }
+
+    func testMalformedLengthsAreSanitised() {
+        defaults.set(Double.nan, forKey: "gap")
+        XCTAssertEqual(settings.gap, 8)
+        defaults.set(Double.infinity, forKey: "gap")
+        XCTAssertEqual(settings.gap, 8)
+        defaults.set(-20.0, forKey: "gap")
+        XCTAssertEqual(settings.gap, 0)
+        defaults.set(1e12, forKey: "gap")
+        XCTAssertEqual(settings.gap, 64)
+        defaults.set("wide", forKey: "gap")
+        XCTAssertEqual(settings.gap, 0)
+        defaults.set(Double.nan, forKey: "edgeThreshold")
+        XCTAssertEqual(settings.edgeThreshold, 12)
+    }
+
+    func testUnknownModifierFallsBackToTheDefault() {
+        defaults.set("hyper", forKey: "dragModifier")
+        XCTAssertEqual(settings.modifier, .command)
     }
 
     func testShortcutFallsBackToTheDefaultWhenUnset() {
-        shortcutKeys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
-        let s = Settings()
-        XCTAssertEqual(s.snapAllShortcut, .defaultSnapAll)
-        XCTAssertEqual(s.bringToCenterShortcut, .defaultBringToCenter)
+        XCTAssertEqual(settings.snapAllShortcut, .defaultSnapAll)
+        XCTAssertEqual(settings.bringToCenterShortcut, .defaultBringToCenter)
     }
 
     func testShortcutRoundTripAndClear() {
-        let s = Settings()
         let flags: NSEvent.ModifierFlags = [.control, .option]
         let custom = Shortcut(keyCode: kVK_ANSI_K, modifiers: flags.rawValue, display: "K")
-        s.snapAllShortcut = custom
-        XCTAssertEqual(s.snapAllShortcut, custom)
-        s.snapAllShortcut = nil
-        XCTAssertNil(s.snapAllShortcut)
-        XCTAssertEqual(s.bringToCenterShortcut, .defaultBringToCenter)
+        settings.snapAllShortcut = custom
+        XCTAssertEqual(settings.snapAllShortcut, custom)
+        settings.snapAllShortcut = nil
+        XCTAssertNil(settings.snapAllShortcut)
+        XCTAssertEqual(settings.bringToCenterShortcut, .defaultBringToCenter)
+    }
+
+    func testMalformedShortcutsCountAsUnset() {
+        func store(keyCode: Any, modifiers: Any) {
+            defaults.set(keyCode, forKey: "snapAllKeyCode")
+            defaults.set(modifiers, forKey: "snapAllModifiers")
+            defaults.set("X", forKey: "snapAllDisplay")
+        }
+        let control = Int(NSEvent.ModifierFlags.control.rawValue)
+        store(keyCode: kVK_ANSI_X, modifiers: -1)   // every bit set: masked to the four flags
+        XCTAssertEqual(settings.snapAllShortcut?.modifiers, Shortcut.allModifiers)
+        store(keyCode: kVK_ANSI_X, modifiers: 0)    // a bare key would swallow typing
+        XCTAssertEqual(settings.snapAllShortcut, .defaultSnapAll)
+        store(keyCode: Int.max, modifiers: control)
+        XCTAssertEqual(settings.snapAllShortcut, .defaultSnapAll)
+        store(keyCode: "S", modifiers: control)
+        XCTAssertEqual(settings.snapAllShortcut, .defaultSnapAll)
+        store(keyCode: kVK_ANSI_X, modifiers: control | (1 << 30))   // unknown bits are dropped
+        XCTAssertEqual(settings.snapAllShortcut?.modifiers, NSEvent.ModifierFlags.control.rawValue)
     }
 }

@@ -14,7 +14,12 @@ final class ZoneMapOverlay {
             for zone in zones {
                 let ns = Geometry.toNS(zone)
                 let local = ns.offsetBy(dx: -windowFrameOrigin.x, dy: -windowFrameOrigin.y)
-                let path = CGPath(roundedRect: local, cornerWidth: 10, cornerHeight: 10, transform: nil)
+                // CGPath requires a finite rect and a radius that fits inside it.
+                guard local.width > 0, local.height > 0,
+                      local.width.isFinite, local.height.isFinite,
+                      local.minX.isFinite, local.minY.isFinite else { continue }
+                let radius = min(10, local.width / 2, local.height / 2)
+                let path = CGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil)
                 ctx.addPath(path)
                 ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.22).cgColor)
                 ctx.setLineWidth(1)

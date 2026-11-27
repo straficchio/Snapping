@@ -49,7 +49,8 @@ final class GridZonesTests: XCTestCase {
 /// Selection against the real primary screen, with expectations derived from
 /// its visible frame so the tests hold at any resolution.
 final class ZoneCandidateTests: XCTestCase {
-    private let settings = Settings()
+    private let store = TestDefaults()
+    private var settings: Settings { store.settings }
 
     private func candidate(_ fx: ScreenFixture, at p: CGPoint, dragged: CGWindowID = 1,
                            tiled: Bool = false, layout: SnapLayout = SnapLayout()) -> SnapCandidate? {
