@@ -178,6 +178,7 @@ final class DragProcessor {
         if !layout.entries.isEmpty {
             layout.prune(liveIDs: snapshot.liveIDs)
         }
+        windows.pruneCache(liveIDs: snapshot.liveIDs)
         // A press on one of our own windows must not act on the window beneath.
         if snapshot.isCoveredByOwnWindow(location) {
             target = nil
@@ -544,9 +545,10 @@ final class DragProcessor {
         case .takeover(let otherID):
             takeover(target, ax: ax, otherID: otherID)
         default:
-            let applied = windows.setFrame(ax, to: candidate.frame) == .applied
-            if !applied {
+            // A cached element can outlive its window: look it up again once.
+            if windows.setFrame(ax, to: candidate.frame) == .invalid {
                 windows.invalidate(windowID: target.windowID)
+                targetAX = nil
                 if let retry = axElement(for: target) {
                     windows.setFrame(retry, to: candidate.frame)
                 }

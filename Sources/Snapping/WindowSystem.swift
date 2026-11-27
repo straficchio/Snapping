@@ -227,4 +227,10 @@ final class WindowSystem {
     func invalidate(windowID: CGWindowID) {
         axCache.removeValue(forKey: windowID)
     }
+
+    /// Forget elements of windows that are no longer on screen.
+    func pruneCache(liveIDs: Set<CGWindowID>) {
+        guard !axCache.isEmpty else { return }
+        axCache = axCache.filter { liveIDs.contains($0.key) }
+    }
 }
