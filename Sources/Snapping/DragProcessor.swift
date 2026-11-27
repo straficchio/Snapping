@@ -526,9 +526,10 @@ final class DragProcessor {
                                                neighbors: [], work: work,
                                                raw: targetEdge(expansion.void, edge) - baseEdge(primary, edge))
                 let frame = ResizeGeometry.settingEdge(edge, of: current, to: baseEdge(primary, edge) + delta)
+                // A parked window counts where it is about to be put.
                 let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
                     .filter { $0.windowID != target.windowID }
-                    .map(\.frame)
+                    .map { missedFrames[$0.windowID] ?? $0.frame }
                 if !ResizeGeometry.covers(frame, anyOf: others) {
                     applyFrame(id: target.windowID, frame: frame)
                 }
