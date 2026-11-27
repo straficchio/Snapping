@@ -55,9 +55,12 @@ final class DragProcessor {
     // One tap instance for the lifetime of the processor: the tap callback
     // holds an unretained pointer to it, so it must never be deallocated
     // while a mach-port callback could still be in flight.
-    private lazy var tap: EventTap = EventTap { [weak self] type, event in
-        self?.handle(type: type, event: event) ?? false
-    }
+    private lazy var tap: EventTap = EventTap(
+        onEvent: { [weak self] type, event in self?.handle(type: type, event: event) ?? false },
+        // The button may have been released, or pressed again, unseen: whatever
+        // press was in progress cannot be trusted any more.
+        onInterrupted: { [weak self] in self?.resetDrag() }
+    )
 
     // Per-drag state
     private var target: WindowInfo?
@@ -76,7 +79,8 @@ final class DragProcessor {
     private let dragStartDistance: CGFloat = 4
 
     func start() -> Bool {
-        tap.start()
+        resetDrag()
+        return tap.start()
     }
 
     func stop() {
@@ -87,7 +91,7 @@ final class DragProcessor {
     /// Master switch from the menu: enable or fully disable snapping.
     func setEnabled(_ enabled: Bool) {
         if enabled {
-            _ = tap.start()
+            _ = start()
         } else {
             stop()
         }

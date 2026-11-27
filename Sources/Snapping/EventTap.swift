@@ -10,9 +10,12 @@ final class EventTap {
     private var runLoopSource: CFRunLoopSource?
     /// Return true to consume the event (native handling suppressed).
     private let onEvent: (CGEventType, CGEvent) -> Bool
+    /// Called after the system disabled the tap, which means events were missed.
+    private let onInterrupted: () -> Void
 
-    init(onEvent: @escaping (CGEventType, CGEvent) -> Bool) {
+    init(onEvent: @escaping (CGEventType, CGEvent) -> Bool, onInterrupted: @escaping () -> Void) {
         self.onEvent = onEvent
+        self.onInterrupted = onInterrupted
     }
 
     var isRunning: Bool { tap != nil }
@@ -34,6 +37,7 @@ final class EventTap {
                 let me = Unmanaged<EventTap>.fromOpaque(refcon).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     me.reenable()
+                    me.onInterrupted()
                     return Unmanaged.passUnretained(event)
                 }
                 if me.onEvent(type, event) {
