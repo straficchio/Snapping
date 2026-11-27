@@ -11,9 +11,9 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.2.
 - **Drag modifier** (default ⌘ Command, configurable): windows only snap while
   it is held. Releasing it mid-drag cancels the preview.
 - **Zone map** (off by default, optional): while dragging, all 18 snap targets
-  are drawn as faint outlines (widths ⅓ / ½ / ⅔ × left/right ×
-  top-half/bottom-half/full-height), with the active target highlighted by a
-  translucent preview.
+  (plus any void zones) are drawn as faint outlines (widths ⅓ / ½ / ⅔ ×
+  left/right × top-half/bottom-half/full-height), with the active target
+  highlighted by a translucent preview.
 - **Void zone**: beside a tiled window that doesn't span the full width (or
   height), an extra target fills the uncovered space exactly — otherwise a tile
   wider than half would leave no landing zone for the remainder. It is offered
@@ -78,6 +78,7 @@ resize/zoom is suppressed while we drive frames; ordinary moves stay native.
 ```sh
 ./Scripts/make_app.sh     # swift build -c release + assemble .build/Snapping.app
 open .build/Snapping.app
+swift test                # unit tests for the zone, layout and settings logic
 ```
 
 Pushing a `v*` tag (or running the **Build** workflow manually) produces an
@@ -135,6 +136,16 @@ menu-bar symbol is unchanged.
 | `SettingsWindow.swift` | settings window + shortcut recorder |
 | `HotKeys.swift` | global Carbon hot keys |
 | `Geometry.swift` | CG ↔ AppKit coordinate conversion |
+| `AppDelegate.swift` | menu bar item, menu, hot key wiring, permission timer |
+| `Log.swift` | debug log file |
+| `AppInfo.swift`, `Haptics.swift`, `main.swift` | version, haptic feedback, entry point |
+
+## Debugging
+
+Events are logged to `~/Library/Logs/Snapping.log` (rotated to `Snapping.log.1`
+at 1 MB). Launch arguments: `--settings` opens the settings window,
+`--snapshot <path>` (with `--settings`) saves a PNG of it, `--snap-all` runs
+Snap All shortly after launch.
 
 ## Roadmap
 
