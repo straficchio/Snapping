@@ -74,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // If it is revoked, stop the tap: left active it can block all input.
         var wasTrusted = AXIsProcessTrusted()
         var startFailed = false
+        var enableFailed = false
         let permissionTimer = Timer(timeInterval: 2.0, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             let trusted = AXIsProcessTrusted()
@@ -98,7 +99,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // Switch it back on; if that has no effect, build a new one.
                 self.processor.resumeTap()
                 if !self.processor.isTapEnabled { _ = self.processor.start() }
-                if self.processor.isTapEnabled { snapLog("event tap was disabled, enabled again") }
+                if self.processor.isTapEnabled {
+                    snapLog("event tap was disabled, enabled again")
+                    enableFailed = false
+                } else if !enableFailed {
+                    snapLog("event tap is disabled and cannot be enabled")
+                    enableFailed = true
+                }
             }
         }
         // Common modes: the tap keeps running while a menu or an alert is open,
