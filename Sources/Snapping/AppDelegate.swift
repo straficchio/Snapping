@@ -68,15 +68,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // If permission is granted while we're running, (re)start the tap.
+        // If it is revoked, stop the tap: left active it can block all input.
         var wasTrusted = AXIsProcessTrusted()
+        var startFailed = false
         Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             let trusted = AXIsProcessTrusted()
-            if trusted, self.settings.snappingEnabled, !self.processor.isRunning || !wasTrusted {
-                snapLog("Accessibility granted, (re)starting event tap")
-                _ = self.processor.start()
+            defer { wasTrusted = trusted }
+            guard trusted else {
+                if self.processor.isRunning {
+                    snapLog("Accessibility permission lost, stopping event tap")
+                    self.processor.stop()
+                }
+                return
             }
-            wasTrusted = trusted
+            guard self.settings.snappingEnabled else { return }
+            if !self.processor.isRunning || !wasTrusted {
+                let started = self.processor.start()
+                if started {
+                    snapLog("Accessibility granted, (re)starting event tap")
+                } else if !startFailed {
+                    snapLog("event tap failed to start")
+                }
+                startFailed = !started
+            } else if !self.processor.isTapEnabled {
+                snapLog("event tap was disabled, enabling it again")
+                self.processor.resumeTap()
+            }
         }
     }
 

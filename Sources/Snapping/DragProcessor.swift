@@ -116,6 +116,12 @@ final class DragProcessor {
     }
 
     var isRunning: Bool { tap.isRunning }
+    var isTapEnabled: Bool { tap.isEnabled }
+
+    func resumeTap() {
+        tap.reenable()
+        resetDrag()
+    }
 
     /// Commands are ignored while the mouse button is down: they would act on
     /// windows the press in progress is still using.
