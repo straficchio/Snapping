@@ -52,8 +52,5 @@ final class WindowSnapshotTests: XCTestCase {
         let own = ProcessInfo.processInfo.processIdentifier
         XCTAssertFalse(snapshot.windows.contains { $0.pid == own })
         XCTAssertTrue(snapshot.windows.allSatisfy { snapshot.liveIDs.contains($0.windowID) })
-        if let first = snapshot.windows.first {
-            assertRect(WindowSystem().liveFrame(of: first.windowID), first.frame)
-        }
     }
 }

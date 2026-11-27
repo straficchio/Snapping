@@ -11,22 +11,23 @@ func assertRect(_ a: CGRect?, _ b: CGRect, accuracy: CGFloat = 0.001,
     XCTAssertEqual(a.height, b.height, accuracy: accuracy, "height", file: file, line: line)
 }
 
-/// Settings backed by a throwaway defaults suite, so tests never read or
-/// write a shared preferences domain.
+/// Settings backed by a defaults suite of their own, emptied before and after
+/// each use, so tests never read or write a shared preferences domain. One
+/// fixed name: the preferences daemon can leave an empty file behind, and a
+/// name per run would leave one per run.
 final class TestDefaults {
-    let name = "SnappingTests-\(UUID().uuidString)"
+    static let name = "app.snapping.SnappingTests"
     let defaults: UserDefaults
     let settings: Settings
 
     init() {
-        defaults = UserDefaults(suiteName: name)!
+        defaults = UserDefaults(suiteName: Self.name)!
+        defaults.removePersistentDomain(forName: Self.name)
         settings = Settings(defaults: defaults)
     }
 
     deinit {
-        defaults.removePersistentDomain(forName: name)
-        let plist = NSHomeDirectory() + "/Library/Preferences/\(name).plist"
-        try? FileManager.default.removeItem(atPath: plist)
+        defaults.removePersistentDomain(forName: Self.name)
     }
 }
 
