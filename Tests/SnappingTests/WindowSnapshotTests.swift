@@ -4,7 +4,7 @@ import XCTest
 
 final class WindowSnapshotTests: XCTestCase {
     private func info(_ id: CGWindowID, _ frame: CGRect, alpha: Double = 1) -> WindowInfo {
-        WindowInfo(pid: 1, windowID: id, frame: frame, title: "", ownerName: "App", alpha: alpha)
+        WindowInfo(pid: 1, windowID: id, frame: frame, ownerName: "App", alpha: alpha)
     }
 
     private let front = CGRect(x: 0, y: 0, width: 400, height: 300)

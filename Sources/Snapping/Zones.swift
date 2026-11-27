@@ -158,7 +158,7 @@ enum Zones {
     private static func voidCandidate(at mouse: CGPoint, screenID: CGDirectDisplayID,
                                       layout: SnapLayout, visible: CGRect,
                                       settings: Settings) -> SnapCandidate? {
-        let rects = voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        let rects = voids(screenID: screenID, layout: layout, visible: visible, settings: settings)
         // Pick the largest void containing the cursor.
         guard let full = rects.filter({ $0.contains(mouse) })
             .max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
@@ -180,10 +180,14 @@ enum Zones {
             }
     }
 
-    /// Raw uncovered rectangles beside tiled windows (no height variants).
+    /// Raw uncovered rectangles beside tiled windows (no height variants):
+    /// those that border at least one tiled window along a seam, staying
+    /// within that window's extent along the seam. Cached by the layout.
     static func voids(screenID: CGDirectDisplayID, layout: SnapLayout,
                       visible: CGRect, settings: Settings) -> [CGRect] {
-        voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        layout.voids(on: screenID, gap: settings.gap, visible: visible) {
+            searchVoidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        }
     }
 
     private static func voidFrame(_ full: CGRect, height: SnapCandidate.Kind.Height,
@@ -202,16 +206,7 @@ enum Zones {
         return frame
     }
 
-    /// Uncovered rectangles that border at least one tiled window along a seam,
-    /// staying within that window's extent along the seam. Computed by a
-    /// maximal-rectangle search over uncovered strips.
-    private static func voidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
-                                  visible: CGRect, settings: Settings) -> [CGRect] {
-        layout.voids(on: screenID, gap: settings.gap, visible: visible) {
-            searchVoidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
-        }
-    }
-
+    /// The search behind `voids`: a maximal-rectangle search over uncovered strips.
     private static func searchVoidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
                                         visible: CGRect, settings: Settings) -> [CGRect] {
         let g = settings.gap

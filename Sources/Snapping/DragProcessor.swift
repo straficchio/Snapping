@@ -1038,7 +1038,8 @@ final class DragProcessor {
                       width: size.width, height: size.height)
     }
 
-    private func workArea(around frame: CGRect) -> CGRect {        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
+    private func workArea(around frame: CGRect) -> CGRect {
+        let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) ?? NSScreen.screens.first
         guard let screen else { return frame }
         return Geometry.toCG(screen.visibleFrame).insetBy(dx: settings.gap, dy: settings.gap)
     }

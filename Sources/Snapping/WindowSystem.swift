@@ -10,7 +10,6 @@ struct WindowInfo {
     let pid: pid_t
     let windowID: CGWindowID
     let frame: CGRect          // CG coordinates (top-left origin)
-    let title: String
     let ownerName: String
     var alpha: Double = 1
 }
@@ -116,7 +115,6 @@ final class WindowSystem {
             else { continue }
             windows.append(WindowInfo(
                 pid: pid, windowID: wid, frame: frame,
-                title: info[kCGWindowName as String] as? String ?? "",
                 ownerName: owner,
                 alpha: info[kCGWindowAlpha as String] as? Double ?? 1
             ))
@@ -242,7 +240,7 @@ final class WindowSystem {
               let frame = frame(of: window) else { return nil }
         axCache[wid] = window
         return WindowInfo(pid: pid, windowID: wid, frame: frame,
-                          title: "", ownerName: app.localizedName ?? "")
+                          ownerName: app.localizedName ?? "")
     }
 
     func invalidate(windowID: CGWindowID) {
