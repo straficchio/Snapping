@@ -285,15 +285,18 @@ final class ShortcutRecorder: NSButton {
     }
 
     @objc private func beginRecording() {
-        // Keys only arrive while the window is key, and losing key status is
-        // what ends a recording nobody finished.
-        guard monitor == nil, let window, window.isKeyWindow else { return }
+        guard monitor == nil else { return }
         Self.active?.stopRecording()
         Self.active = self
-        for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
-            windowObservers.append(NotificationCenter.default.addObserver(
-                forName: name, object: window, queue: .main
-            ) { [weak self] _ in self?.stopRecording() })
+        // Keys only arrive while the window is key, and losing key status is
+        // what ends a recording nobody finished.
+        if let window {
+            window.makeKey()
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in self?.stopRecording() })
+            }
         }
         title = "Press keys…"
         onRecordingChanged?(true)
