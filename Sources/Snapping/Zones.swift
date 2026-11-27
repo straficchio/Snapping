@@ -45,16 +45,27 @@ enum Zones {
         var zones: [CGRect] = []
         let widths: [CGFloat] = [1.0 / 3.0, 1.0 / 2.0, 2.0 / 3.0]
         for f in widths {
-            let w = f * work.width - g / 2
-            let hHalf = work.height / 2 - g / 2
-            for side in [0, 1] {
-                let x = side == 0 ? work.minX : work.maxX - f * work.width + g / 2
-                zones.append(CGRect(x: x, y: work.minY, width: w, height: work.height))
-                zones.append(CGRect(x: x, y: work.minY, width: w, height: hHalf))
-                zones.append(CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf))
+            for right in [false, true] {
+                for height in [SnapCandidate.Kind.Height.full, .top, .bottom] {
+                    zones.append(gridFrame(work: work, gap: g, fraction: f, right: right, height: height))
+                }
             }
         }
         return zones
+    }
+
+    /// One grid zone: `fraction` of the work area's width, on the left or
+    /// right, minus half a gap at the internal seams.
+    private static func gridFrame(work: CGRect, gap g: CGFloat, fraction f: CGFloat, right: Bool,
+                                  height: SnapCandidate.Kind.Height) -> CGRect {
+        let w = f * work.width - g / 2
+        let x = right ? work.maxX - f * work.width + g / 2 : work.minX
+        let hHalf = work.height / 2 - g / 2
+        switch height {
+        case .full:   return CGRect(x: x, y: work.minY, width: w, height: work.height)
+        case .top:    return CGRect(x: x, y: work.minY, width: w, height: hHalf)
+        case .bottom: return CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf)
+        }
     }
 
     static func candidate(
@@ -289,18 +300,7 @@ enum Zones {
         let height: SnapCandidate.Kind.Height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
 
         let f: CGFloat = width == .third ? 1 / 3 : width == .half ? 1 / 2 : 2 / 3
-        let w = f * work.width - g / 2
-        let x = side == .left ? work.minX : work.maxX - f * work.width + g / 2
-        let frame: CGRect
-        switch height {
-        case .full:
-            frame = CGRect(x: x, y: work.minY, width: w, height: work.height)
-        case .top:
-            frame = CGRect(x: x, y: work.minY, width: w, height: work.height / 2 - g / 2)
-        case .bottom:
-            let h = work.height / 2 - g / 2
-            frame = CGRect(x: x, y: work.maxY - h, width: w, height: h)
-        }
+        let frame = gridFrame(work: work, gap: g, fraction: f, right: side == .right, height: height)
         return SnapCandidate(kind: .grid(side: side, width: width, height: height),
                              frame: frame, neighborID: nil, neighborFrame: nil)
     }
