@@ -22,6 +22,9 @@ jobs:
           sw_vers
           swift --version
 
+      - name: Run tests
+        run: swift test
+
       - name: Build app bundle (unsigned)
         env:
           SKIP_SIGN: "1"
