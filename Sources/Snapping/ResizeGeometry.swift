@@ -1,9 +1,112 @@
 import CoreGraphics
 
+/// One side of a window frame.
+enum Edge: Hashable {
+    case left, right, top, bottom
+    var isHorizontal: Bool { self == .left || self == .right }
+    var opposite: Edge {
+        switch self {
+        case .left: return .right
+        case .right: return .left
+        case .top: return .bottom
+        case .bottom: return .top
+        }
+    }
+}
+
 /// Resize arithmetic, kept apart from the event state machine so it can be
 /// tested without windows.
 enum ResizeGeometry {
-    typealias Edge = DragProcessor.Edge
+    /// Edges whose hot zone contains the point: at most one horizontal and one
+    /// vertical (a corner press yields both).
+    static func edgeHits(in frame: CGRect, at p: CGPoint, band: CGFloat) -> [Edge] {
+        var edges: [Edge] = []
+        let horizontal: [(Edge, CGFloat)] = [
+            (.left, abs(p.x - frame.minX)),
+            (.right, abs(p.x - frame.maxX)),
+        ]
+        let vertical: [(Edge, CGFloat)] = [
+            (.top, abs(p.y - frame.minY)),
+            (.bottom, abs(p.y - frame.maxY)),
+        ]
+        if p.y >= frame.minY - band && p.y <= frame.maxY + band,
+           let (e, d) = horizontal.min(by: { $0.1 < $1.1 }), d <= band {
+            edges.append(e)
+        }
+        if p.x >= frame.minX - band && p.x <= frame.maxX + band,
+           let (e, d) = vertical.min(by: { $0.1 < $1.1 }), d <= band {
+            edges.append(e)
+        }
+        return edges
+    }
+
+    static func edgeDistance(_ f: CGRect, edge: Edge, p: CGPoint) -> CGFloat {
+        switch edge {
+        case .left: return abs(p.x - f.minX)
+        case .right: return abs(p.x - f.maxX)
+        case .top: return abs(p.y - f.minY)
+        case .bottom: return abs(p.y - f.maxY)
+        }
+    }
+
+    static func isCursorOnEmptySide(_ edge: Edge, of frame: CGRect, at p: CGPoint) -> Bool {
+        switch edge {
+        case .left:   return p.x < frame.minX
+        case .right:  return p.x > frame.maxX
+        case .top:    return p.y < frame.minY
+        case .bottom: return p.y > frame.maxY
+        }
+    }
+
+    /// The coordinate of one edge of a rectangle.
+    static func coordinate(_ frame: CGRect, _ edge: Edge) -> CGFloat {
+        switch edge {
+        case .left:   return frame.minX
+        case .right:  return frame.maxX
+        case .top:    return frame.minY
+        case .bottom: return frame.maxY
+        }
+    }
+
+    /// Move the shared grid line by `delta`. The primary window's dragged edge
+    /// moves; each neighbor's opposite edge moves with it.
+    static func adjustedFrame(_ f: CGRect, edge: Edge, delta: CGFloat, primary: Bool) -> CGRect {
+        var r = f
+        switch (edge, primary) {
+        case (.right, true), (.left, false):
+            r.size.width += delta
+        case (.left, true), (.right, false):
+            r.origin.x += delta
+            r.size.width -= delta
+        case (.bottom, true), (.top, false):
+            r.size.height += delta
+        case (.top, true), (.bottom, false):
+            r.origin.y += delta
+            r.size.height -= delta
+        }
+        return r
+    }
+
+    /// Free-window edge resize: pin the dragged edge to the zone's matching
+    /// edge, keep the opposite edge fixed, respect the minimum size.
+    static func alignedFrame(_ f: CGRect, edge: Edge, zone: CGRect, minSize: CGSize) -> CGRect {
+        var r = f
+        switch edge {
+        case .right:
+            r.size.width = max(zone.maxX, f.minX + minSize.width) - f.minX
+        case .left:
+            let minX = min(zone.minX, f.maxX - minSize.width)
+            r.origin.x = minX
+            r.size.width = f.maxX - minX
+        case .bottom:
+            r.size.height = max(zone.maxY, f.minY + minSize.height) - f.minY
+        case .top:
+            let minY = min(zone.minY, f.maxY - minSize.height)
+            r.origin.y = minY
+            r.size.height = f.maxY - minY
+        }
+        return r
+    }
 
     /// A tiled window as the geometry sees it.
     struct Tile: Equatable {

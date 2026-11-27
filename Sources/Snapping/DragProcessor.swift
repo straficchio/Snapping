@@ -18,19 +18,6 @@ import AppKit
 ///   tiled or free → free size, centered on screen.
 ///   centered      → restore the exact original position and size.
 final class DragProcessor {
-    enum Edge: Hashable {
-        case left, right, top, bottom
-        var isHorizontal: Bool { self == .left || self == .right }
-        var opposite: Edge {
-            switch self {
-            case .left: return .right
-            case .right: return .left
-            case .top: return .bottom
-            case .bottom: return .top
-            }
-        }
-    }
-
     private enum Mode {
         case idle
         case body
@@ -100,6 +87,9 @@ final class DragProcessor {
     private var lastEdgeClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID, edge: Edge)?
 
     private let dragStartDistance: CGFloat = 4
+    private var minSize: CGSize {
+        CGSize(width: settings.minWindowWidth, height: settings.minWindowHeight)
+    }
 
     func start() -> Bool {
         abandonPress()
@@ -273,7 +263,7 @@ final class DragProcessor {
         let now = ProcessInfo.processInfo.systemUptime
         let titleBarHit = target.map {
             location.y - $0.frame.minY <= settings.titleBarBand &&
-            edgeHits(in: $0.frame, at: location, band: settings.edgeBand).isEmpty
+            ResizeGeometry.edgeHits(in: $0.frame, at: location, band: settings.edgeBand).isEmpty
         } ?? false
         if modifierHeld, let target,
            let last = lastClick,
@@ -297,7 +287,7 @@ final class DragProcessor {
 
         // Modifier pressed on (or near) a window edge → a resize mode.
         if modifierHeld {
-            var edges = target.map { edgeHits(in: $0.frame, at: location, band: settings.edgeBand) } ?? []
+            var edges = target.map { ResizeGeometry.edgeHits(in: $0.frame, at: location, band: settings.edgeBand) } ?? []
             if edges.isEmpty, let (info, nearEdges) = nearestResizeTarget(at: location, in: snapshot) {
                 // The point fell in a gap seam between tiles or just outside a
                 // frame: adopt the nearest window edge instead.
@@ -308,7 +298,7 @@ final class DragProcessor {
             if let target, !edges.isEmpty {
                 let live = startFrame(of: target.windowID, ax: axElement(for: target), fallback: target.frame)
                 let work = workArea(around: live)
-                let nearest = edges.min { edgeDistance(live, edge: $0, p: location) < edgeDistance(live, edge: $1, p: location) } ?? edges[0]
+                let nearest = edges.min { ResizeGeometry.edgeDistance(live, edge: $0, p: location) < ResizeGeometry.edgeDistance(live, edge: $1, p: location) } ?? edges[0]
 
                 // Modifier-double-click on a shared edge → snap the boundary to
                 // the closest stock zone division.
@@ -461,14 +451,14 @@ final class DragProcessor {
             if let primary = startFrames[target.windowID] {
                 let zones = Zones.gridZones(work: work, gap: settings.gap)
                 for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
-                    let proposed = baseEdge(primary, edge) + (deltas[edge] ?? 0)
+                    let proposed = ResizeGeometry.coordinate(primary, edge) + (deltas[edge] ?? 0)
                     guard let nearest = ResizeGeometry.magnetLine(
                         edge: edge, proposed: proposed, zones: zones, tolerance: settings.snapTolerance
                     ) else { continue }
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                       neighbors: neighborsByEdge[edge] ?? [],
                                                       work: work,
-                                                      raw: (nearest - baseEdge(primary, edge)).rounded())
+                                                      raw: (nearest - ResizeGeometry.coordinate(primary, edge)).rounded())
                 }
 
                 // Highlight the empty zone this edge will expand into on release.
@@ -476,7 +466,7 @@ final class DragProcessor {
                 expansion = nil
                 for edge in edges {
                     guard let void = emptyTargets[edge],
-                          isCursorOnEmptySide(edge, of: primary, at: location),
+                          ResizeGeometry.isCursorOnEmptySide(edge, of: primary, at: location),
                           ResizeGeometry.movedOutward(edge, from: startMouse, to: location,
                                                       by: dragStartDistance) else { continue }
                     expansion = (edge, void)
@@ -494,7 +484,7 @@ final class DragProcessor {
                     let near = id == target.windowID || (alliesByEdge[edge]?.contains(id) ?? false)
                     let far = neighborsByEdge[edge]?.contains(id) ?? false
                     if near || far {
-                        r = adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: near)
+                        r = ResizeGeometry.adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: near)
                     }
                 }
                 applyFrame(id: id, frame: r, whileDragging: true)
@@ -528,7 +518,7 @@ final class DragProcessor {
             if let zone = Zones.zoneOnly(at: location, settings: settings) {
                 var frame = startFrame
                 for edge in edges {
-                    frame = alignedFrame(frame, edge: edge, zone: zone.frame)
+                    frame = ResizeGeometry.alignedFrame(frame, edge: edge, zone: zone.frame, minSize: minSize)
                 }
                 applyFrame(id: target.windowID, frame: frame, whileDragging: true)
                 if zone != candidate {
@@ -673,8 +663,9 @@ final class DragProcessor {
                 let edge = expansion.edge
                 let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                neighbors: [], work: work,
-                                               raw: (targetEdge(expansion.void, edge) - baseEdge(primary, edge)).rounded())
-                let frame = ResizeGeometry.settingEdge(edge, of: current, to: baseEdge(primary, edge) + delta)
+                                               raw: (ResizeGeometry.coordinate(expansion.void, edge)
+                                                     - ResizeGeometry.coordinate(primary, edge)).rounded())
+                let frame = ResizeGeometry.settingEdge(edge, of: current, to: ResizeGeometry.coordinate(primary, edge) + delta)
                 // A parked window counts where it is about to be put.
                 let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
                     .filter { $0.windowID != target.windowID }
@@ -962,56 +953,6 @@ final class DragProcessor {
         return targets
     }
 
-    private func isCursorOnEmptySide(_ edge: Edge, of frame: CGRect, at p: CGPoint) -> Bool {
-        switch edge {
-        case .left:   return p.x < frame.minX
-        case .right:  return p.x > frame.maxX
-        case .top:    return p.y < frame.minY
-        case .bottom: return p.y > frame.maxY
-        }
-    }
-
-    private func baseEdge(_ frame: CGRect, _ edge: Edge) -> CGFloat {
-        switch edge {
-        case .left:   return frame.minX
-        case .right:  return frame.maxX
-        case .top:    return frame.minY
-        case .bottom: return frame.maxY
-        }
-    }
-
-    private func targetEdge(_ rect: CGRect, _ edge: Edge) -> CGFloat {
-        switch edge {
-        case .left:   return rect.minX
-        case .right:  return rect.maxX
-        case .top:    return rect.minY
-        case .bottom: return rect.maxY
-        }
-    }
-
-    /// Edges whose hot zone contains the point: at most one horizontal and one
-    /// vertical (a corner press yields both).
-    private func edgeHits(in frame: CGRect, at p: CGPoint, band: CGFloat) -> [Edge] {
-        var edges: [Edge] = []
-        let horizontal: [(Edge, CGFloat)] = [
-            (.left, abs(p.x - frame.minX)),
-            (.right, abs(p.x - frame.maxX)),
-        ]
-        let vertical: [(Edge, CGFloat)] = [
-            (.top, abs(p.y - frame.minY)),
-            (.bottom, abs(p.y - frame.maxY)),
-        ]
-        if p.y >= frame.minY - band && p.y <= frame.maxY + band,
-           let (e, d) = horizontal.min(by: { $0.1 < $1.1 }), d <= band {
-            edges.append(e)
-        }
-        if p.x >= frame.minX - band && p.x <= frame.maxX + band,
-           let (e, d) = vertical.min(by: { $0.1 < $1.1 }), d <= band {
-            edges.append(e)
-        }
-        return edges
-    }
-
     /// Fallback for presses in gap seams or just outside frames: nearest
     /// window edge within an expanded band. Only windows in front of the
     /// pressed one qualify: the pressed window has its own 5 pt band, and
@@ -1023,21 +964,12 @@ final class DragProcessor {
             if info.windowID == target?.windowID { break }
             guard info.alpha >= WindowSystem.minVisibleAlpha,
                   info.frame.width >= 100, info.frame.height >= 60 else { continue }
-            let edges = edgeHits(in: info.frame, at: p, band: band)
+            let edges = ResizeGeometry.edgeHits(in: info.frame, at: p, band: band)
             guard !edges.isEmpty else { continue }
-            let d = edges.map { edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude
+            let d = edges.map { ResizeGeometry.edgeDistance(info.frame, edge: $0, p: p) }.min() ?? .greatestFiniteMagnitude
             if best == nil || d < best!.2 { best = (info, edges, d) }
         }
         return best.map { ($0.0, $0.1) }
-    }
-
-    private func edgeDistance(_ f: CGRect, edge: Edge, p: CGPoint) -> CGFloat {
-        switch edge {
-        case .left: return abs(p.x - f.minX)
-        case .right: return abs(p.x - f.maxX)
-        case .top: return abs(p.y - f.minY)
-        case .bottom: return abs(p.y - f.maxY)
-        }
     }
 
     /// The tiles that move with `edge` of `entry`: see `ResizeGeometry.lineGroup`.
@@ -1056,7 +988,7 @@ final class DragProcessor {
         return ResizeGeometry.clampedDelta(
             edge: edge, primary: a, allies: allies.compactMap { startFrames[$0] },
             neighbors: neighbors.compactMap { startFrames[$0] }, work: work,
-            minSize: CGSize(width: settings.minWindowWidth, height: settings.minWindowHeight), raw: raw)
+            minSize: minSize, raw: raw)
     }
 
     /// Modifier-double-click on an edge: move the shared boundary to the
@@ -1106,49 +1038,10 @@ final class DragProcessor {
         }
         for (id, f) in startFrames {
             let near = id == target.windowID || group.allies.contains(id)
-            applyFrame(id: id, frame: adjustedFrame(f, edge: edge, delta: delta, primary: near))
+            applyFrame(id: id, frame: ResizeGeometry.adjustedFrame(f, edge: edge, delta: delta, primary: near))
         }
         Haptics.levelChange()
         snapLog("edge snap \(edge): seam \(seam) -> \(seam + delta) (\(neighbors.count) neighbor(s))")
-    }
-
-    /// Move the shared grid line by `delta`. The primary window's dragged edge
-    /// moves; each neighbor's opposite edge moves with it.
-    private func adjustedFrame(_ f: CGRect, edge: Edge, delta: CGFloat, primary: Bool) -> CGRect {        var r = f
-        switch (edge, primary) {
-        case (.right, true), (.left, false):
-            r.size.width += delta
-        case (.left, true), (.right, false):
-            r.origin.x += delta
-            r.size.width -= delta
-        case (.bottom, true), (.top, false):
-            r.size.height += delta
-        case (.top, true), (.bottom, false):
-            r.origin.y += delta
-            r.size.height -= delta
-        }
-        return r
-    }
-
-    /// Free-window edge resize: pin the dragged edge to the zone's matching
-    /// edge, keep the opposite edge fixed, respect the minimum size.
-    private func alignedFrame(_ f: CGRect, edge: Edge, zone: CGRect) -> CGRect {
-        var r = f
-        switch edge {
-        case .right:
-            r.size.width = max(zone.maxX, f.minX + settings.minWindowWidth) - f.minX
-        case .left:
-            let minX = min(zone.minX, f.maxX - settings.minWindowWidth)
-            r.origin.x = minX
-            r.size.width = f.maxX - minX
-        case .bottom:
-            r.size.height = max(zone.maxY, f.minY + settings.minWindowHeight) - f.minY
-        case .top:
-            let minY = min(zone.minY, f.maxY - settings.minWindowHeight)
-            r.origin.y = minY
-            r.size.height = f.maxY - minY
-        }
-        return r
     }
 
     // MARK: Helpers

@@ -6,7 +6,7 @@ final class ClampedDeltaTests: XCTestCase {
     private let work = CGRect(x: 8, y: 33, width: 1424, height: 859)
     private let minSize = CGSize(width: 200, height: 120)
 
-    private func clamp(_ edge: DragProcessor.Edge, _ a: CGRect, _ neighbors: [CGRect], _ raw: CGFloat) -> CGFloat {
+    private func clamp(_ edge: Edge, _ a: CGRect, _ neighbors: [CGRect], _ raw: CGFloat) -> CGFloat {
         ResizeGeometry.clampedDelta(edge: edge, primary: a, neighbors: neighbors, work: work, minSize: minSize, raw: raw)
     }
 
@@ -70,7 +70,7 @@ final class ClampedDeltaTests: XCTestCase {
 final class MagnetTests: XCTestCase {
     private let zones = Zones.gridZones(work: CGRect(x: 8, y: 33, width: 1424, height: 859), gap: 8)
 
-    private func line(_ edge: DragProcessor.Edge, _ proposed: CGFloat) -> CGFloat? {
+    private func line(_ edge: Edge, _ proposed: CGFloat) -> CGFloat? {
         ResizeGeometry.magnetLine(edge: edge, proposed: proposed, zones: zones, tolerance: 10)
     }
 
@@ -96,7 +96,7 @@ final class MagnetTests: XCTestCase {
 
     func testWithoutAGapBothEdgesShareTheLine() throws {
         let flush = Zones.gridZones(work: CGRect(x: 0, y: 0, width: 1200, height: 800), gap: 0)
-        for edge in [DragProcessor.Edge.left, .right] {
+        for edge in [Edge.left, .right] {
             let found = ResizeGeometry.magnetLine(edge: edge, proposed: 596, zones: flush, tolerance: 10)
             XCTAssertEqual(try XCTUnwrap(found), 600, accuracy: 0.001)
         }
@@ -178,7 +178,7 @@ final class LineGroupTests: XCTestCase {
     private let topRight = CGRect(x: 724, y: 33, width: 708, height: 425.5)
     private let bottomRight = CGRect(x: 724, y: 466.5, width: 708, height: 425.5)
 
-    private func group(_ edge: DragProcessor.Edge, _ primary: CGRect, _ others: [Tile],
+    private func group(_ edge: Edge, _ primary: CGRect, _ others: [Tile],
                        gap: CGFloat = 8) -> (allies: Set<CGWindowID>, far: Set<CGWindowID>) {
         let g = ResizeGeometry.lineGroup(edge: edge, primary: primary, others: others, gap: gap)
         XCTAssertEqual(g.allies.count, Set(g.allies).count)
