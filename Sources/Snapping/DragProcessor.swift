@@ -846,16 +846,8 @@ final class DragProcessor {
         let snapshot = windows.snapshot()
         layout.prune(liveIDs: snapshot.liveIDs)
 
-        struct Job {
-            let info: WindowInfo
-            let ax: AXUIElement
-            let screenID: CGDirectDisplayID
-            let work: CGRect
-            var zones: [CGRect]
-            var quality: CGFloat
-        }
-
-        var jobs: [Job] = []
+        var found: [CGWindowID: (info: WindowInfo, ax: AXUIElement, screenID: CGDirectDisplayID)] = [:]
+        var candidates: [SnapAllPlanner.Window] = []
         for info in snapshot.windows {
             guard info.frame.width > 80, info.frame.height > 60,
                   let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
@@ -865,59 +857,25 @@ final class DragProcessor {
             let visible = Geometry.toCG(screen.visibleFrame)
             let work = visible.insetBy(dx: settings.gap, dy: settings.gap)
             guard work.width > 0, work.height > 0 else { continue }
-            let zones = Zones.gridZones(work: work, gap: settings.gap)
-            guard let quality = zones.map({ overlapQuality($0, info.frame) }).max() else { continue }
-            jobs.append(Job(info: info, ax: ax, screenID: sid, work: work, zones: zones, quality: quality))
+            found[info.windowID] = (info, ax, sid)
+            candidates.append(SnapAllPlanner.Window(id: info.windowID, frame: info.frame, screenID: sid, work: work))
         }
 
-        // A lone window on a screen may also take the whole screen — but only
-        // if it is already larger than the biggest grid zone (the 2/3 one),
-        // so "snap all" on a normal-sized window still tiles it.
-        let perScreen = Dictionary(grouping: jobs, by: { $0.screenID })
-        for index in jobs.indices {
-            let job = jobs[index]
-            guard perScreen[job.screenID]?.count == 1 else { continue }
-            let twoThirdsWidth = job.work.width * (2.0 / 3.0) - settings.gap / 2
-            let twoThirdsArea = twoThirdsWidth * job.work.height
-            guard job.info.frame.width * job.info.frame.height > twoThirdsArea else { continue }
-            jobs[index].zones.append(job.work)
-            jobs[index].quality = jobs[index].zones.map { overlapQuality($0, job.info.frame) }.max() ?? jobs[index].quality
-        }
-
-        // Best matches pick first, so a good fit is not taken by a poor one.
-        jobs.sort { $0.quality > $1.quality }
-
-        var claimed: [CGDirectDisplayID: [CGRect]] = [:]
         var snapped = 0
-        for job in jobs {
-            let taken = claimed[job.screenID] ?? []
-            let available = job.zones.filter { zone in
-                !taken.contains { $0.intersects(zone.insetBy(dx: 0.5, dy: 0.5)) }
-            }
-            guard let frame = available.max(by: {
-                overlapQuality($0, job.info.frame) < overlapQuality($1, job.info.frame)
-            }) else { continue }   // no space left → leave the window free
-
-            windows.setFrame(job.ax, to: frame)
-            claimed[job.screenID, default: []].append(frame)
-            let original = layout.entries[job.info.windowID]?.originalFrame ?? job.info.frame
-            layout.register(SnapEntry(pid: job.info.pid, windowID: job.info.windowID,
+        for assignment in SnapAllPlanner.assign(candidates, gap: settings.gap) {
+            guard let (info, ax, screenID) = found[assignment.id] else { continue }
+            let frame = assignment.frame
+            windows.setFrame(ax, to: frame)
+            let original = layout.entries[info.windowID]?.originalFrame ?? info.frame
+            layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
                                       frame: frame, originalFrame: original,
-                                      screenID: job.screenID))
-            snapLog("snap all: registered #\(job.info.windowID) at \(frame)")
+                                      screenID: screenID))
+            snapLog("snap all: registered #\(info.windowID) at \(frame)")
             snapped += 1
         }
 
         Haptics.levelChange()
-        snapLog("snap all: snapped \(snapped) of \(jobs.count) window(s)")
-    }
-
-    /// Shape similarity between a zone and a window (intersection over union).
-    private func overlapQuality(_ a: CGRect, _ b: CGRect) -> CGFloat {
-        let inter = a.intersection(b)
-        let interArea = inter.isNull ? 0 : inter.width * inter.height
-        let union = a.width * a.height + b.width * b.height - interArea
-        return union > 0 ? interArea / union : 0
+        snapLog("snap all: snapped \(snapped) of \(candidates.count) window(s)")
     }
 
     // MARK: Resize helpers
