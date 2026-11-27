@@ -68,7 +68,7 @@ final class DragProcessor {
         onEvent: { [weak self] type, event in self?.handle(type: type, event: event) ?? false },
         // The button may have been released, or pressed again, unseen: whatever
         // press was in progress cannot be trusted any more.
-        onInterrupted: { [weak self] in self?.resetDrag() }
+        onInterrupted: { [weak self] in self?.abandonPress() }
     )
 
     // Per-drag state
@@ -95,14 +95,14 @@ final class DragProcessor {
     private let dragStartDistance: CGFloat = 4
 
     func start() -> Bool {
-        resetDrag()
+        abandonPress()
         windows.applyMessagingTimeout()
         return tap.start()
     }
 
     func stop() {
         tap.stop()
-        resetDrag()
+        abandonPress()
     }
 
     /// Master switch from the menu: enable or fully disable snapping.
@@ -137,6 +137,13 @@ final class DragProcessor {
 
     func resumeTap() {
         tap.reenable()
+        abandonPress()
+    }
+
+    /// End a press that will not get its mouse up. Windows skipped during a
+    /// resize still get the last frame meant for them.
+    private func abandonPress() {
+        if !missedFrames.isEmpty { settleMissedFrames() }
         resetDrag()
     }
 
@@ -178,6 +185,7 @@ final class DragProcessor {
     // MARK: Mouse down
 
     private func mouseDown(at location: CGPoint, flags: CGEventFlags) -> Bool {
+        if !missedFrames.isEmpty { settleMissedFrames() }   // the last mouse up never came
         let snapshot = windows.snapshot()
         target = snapshot.window(at: location)
         targetAX = nil
@@ -245,7 +253,7 @@ final class DragProcessor {
                 edges = nearEdges
             }
             if let target, !edges.isEmpty {
-                let live = axElement(for: target).flatMap { windows.frame(of: $0) } ?? target.frame
+                let live = startFrame(of: target.windowID, ax: axElement(for: target), fallback: target.frame)
                 let work = workArea(around: live)
                 let nearest = edges.min { edgeDistance(live, edge: $0, p: location) < edgeDistance(live, edge: $1, p: location) } ?? edges[0]
 
@@ -276,8 +284,8 @@ final class DragProcessor {
                             alliesByEdge[edge] = group.allies
                             for id in group.far + group.allies {
                                 if startFrames[id] == nil, let e = layout.entries[id] {
-                                    startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
-                                        .flatMap { windows.frame(of: $0) } ?? e.frame
+                                    startFrames[id] = startFrame(
+                                        of: id, ax: windows.axElement(pid: e.pid, windowID: id), fallback: e.frame)
                                 }
                             }
                         }
@@ -370,7 +378,7 @@ final class DragProcessor {
                         r = adjustedFrame(r, edge: edge, delta: deltas[edge] ?? 0, primary: near)
                     }
                 }
-                applyFrame(id: id, frame: r)
+                applyFrame(id: id, frame: r, whileDragging: true)
             }
             return true
 
@@ -394,7 +402,7 @@ final class DragProcessor {
                 }
             }
             let frame = CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height)
-            applyFrame(id: target.windowID, frame: frame)
+            applyFrame(id: target.windowID, frame: frame, whileDragging: true)
             return true
 
         case .zoneEdgeResize(let edges, let startFrame):
@@ -403,7 +411,7 @@ final class DragProcessor {
                 for edge in edges {
                     frame = alignedFrame(frame, edge: edge, zone: zone.frame)
                 }
-                applyFrame(id: target.windowID, frame: frame)
+                applyFrame(id: target.windowID, frame: frame, whileDragging: true)
                 if zone != candidate {
                     candidate = zone
                     hud.show(frame: zone.frame, belowWindowID: target.windowID, animated: true)
@@ -508,11 +516,11 @@ final class DragProcessor {
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, let work):
-            settleMissedFrames()
             // Release inside empty space: expand into the highlighted zone.
             if let target, let primary = startFrames[target.windowID], let expansion {
                 // The other edge of a corner drag stays where it was dragged.
-                let current = layout.entries[target.windowID]?.frame ?? primary
+                let current = missedFrames[target.windowID]
+                    ?? layout.entries[target.windowID]?.frame ?? primary
                 let edge = expansion.edge
                 let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                neighbors: [], work: work,
@@ -525,6 +533,7 @@ final class DragProcessor {
                     applyFrame(id: target.windowID, frame: frame)
                 }
             }
+            settleMissedFrames()
             Haptics.levelChange()
             resetDrag()
             return true
@@ -891,6 +900,7 @@ final class DragProcessor {
     /// resizing the window and every neighbor that shares the boundary.
     private func snapEdgeToStock(edge: Edge, target: WindowInfo, live: CGRect) {
         guard let entry = layout.entries[target.windowID], entry.placement == .tiled else { return }
+        unresponsive.removeAll()   // a single action, not a drag: every window is written
         let work = workArea(around: live)
         guard work.width > 0, work.height > 0 else { return }
         let g = settings.gap
@@ -979,9 +989,10 @@ final class DragProcessor {
 
     // MARK: Helpers
 
-    private func applyFrame(id: CGWindowID, frame: CGRect) {
-        // One timeout per window is enough while dragging: this runs on every
-        // event. The frame it misses is sent once more when the resize ends.
+    private func applyFrame(id: CGWindowID, frame: CGRect, whileDragging: Bool = false) {
+        // An app that does not answer is sent as little as possible: it only
+        // keeps a few requests. Its windows wait on the skip list and get the
+        // last frame meant for them once, when the resize ends.
         guard !unresponsive.contains(id) else {
             missedFrames[id] = frame
             return
@@ -991,11 +1002,23 @@ final class DragProcessor {
             unresponsive.insert(id)
             return
         }
-        if windows.setFrame(ax, to: frame) == .unresponsive {
+        if windows.setFrame(ax, to: frame, stopAtTimeout: whileDragging) == .unresponsive {
             unresponsive.insert(id)
+            if whileDragging {
+                missedFrames[id] = frame
+                return
+            }
         }
-        // Writes that timed out are still carried out by the app later.
         layout.updateFrame(id, frame: frame)
+    }
+
+    /// The frame a resize starts from. A window whose app does not answer
+    /// goes on the skip list at once, so the drag sends it nothing.
+    private func startFrame(of id: CGWindowID, ax: AXUIElement?, fallback: CGRect) -> CGRect {
+        guard let ax else { return fallback }
+        let (frame, timedOut) = windows.readFrame(of: ax)
+        if timedOut { unresponsive.insert(id) }
+        return frame ?? fallback
     }
 
     /// Give the windows skipped during a resize the last frame meant for them.

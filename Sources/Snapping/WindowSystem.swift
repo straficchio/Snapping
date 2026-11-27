@@ -153,46 +153,60 @@ final class WindowSystem {
     }
 
     func frame(of ax: AXUIElement) -> CGRect? {
+        readFrame(of: ax).frame
+    }
+
+    /// Like `frame(of:)`, and also tells a missing answer (`timedOut`) from
+    /// any other failure.
+    func readFrame(of ax: AXUIElement) -> (frame: CGRect?, timedOut: Bool) {
         var origin = CGPoint.zero
         var size = CGSize.zero
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &value) == .success,
+        var error = AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &value)
+        guard error == .success,
               let v = value, CFGetTypeID(v) == AXValueGetTypeID(),
               AXValueGetValue(v as! AXValue, .cgPoint, &origin)
-        else { return nil }
+        else { return (nil, error == .cannotComplete) }
         value = nil
-        guard AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &value) == .success,
+        error = AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &value)
+        guard error == .success,
               let v = value, CFGetTypeID(v) == AXValueGetTypeID(),
               AXValueGetValue(v as! AXValue, .cgSize, &size)
-        else { return nil }
-        return CGRect(origin: origin, size: size)
+        else { return (nil, error == .cannotComplete) }
+        return (CGRect(origin: origin, size: size), false)
     }
 
     /// Apply a frame. Position is set twice around the size change because apps
     /// can clamp size changes and shift the origin (same trick Rectangle uses).
-    /// All three writes are always sent, even after a failure: an app that
-    /// timed out still carries them out later and ends on the right frame.
-    /// Once one write has timed out, the rest are sent without waiting for
-    /// the app, so an app that does not answer costs one timeout, not three.
+    /// All three writes are normally sent, even after a failure. An app that
+    /// is not answering still carries out what it was sent once it is free,
+    /// but it keeps only the first few requests (five were measured) and
+    /// drops the rest. So what is sent to such an app has to be rationed:
+    /// - after a first write that timed out, the rest go out without waiting
+    ///   for an answer, so a frame costs one timeout, not three;
+    /// - with `stopAtTimeout` (drag events) nothing more is sent after that
+    ///   first write, and the caller sends the final frame once, later.
     @discardableResult
-    func setFrame(_ ax: AXUIElement, to frame: CGRect) -> FrameResult {
+    func setFrame(_ ax: AXUIElement, to frame: CGRect, stopAtTimeout: Bool = false) -> FrameResult {
         var origin = frame.origin
         var size = frame.size
         var errors: [AXError] = []
         var timedOut = false
         func write(_ attribute: String, _ value: AXValue?) {
-            guard let value else { return }
+            guard let value, !(timedOut && stopAtTimeout) else { return }
             let error = AXUIElementSetAttributeValue(ax, attribute as CFString, value)
             errors.append(error)
             if error == .cannotComplete, !timedOut {
                 timedOut = true
-                AXUIElementSetMessagingTimeout(ax, 0.05)
+                if !stopAtTimeout { AXUIElementSetMessagingTimeout(ax, 0.05) }
             }
         }
         write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
         write(kAXSizeAttribute, AXValueCreate(.cgSize, &size))
         write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
-        if timedOut { AXUIElementSetMessagingTimeout(ax, 0) }   // 0: the process-wide value again
+        if timedOut, !stopAtTimeout {
+            AXUIElementSetMessagingTimeout(ax, 0)   // 0: the process-wide value again
+        }
         if errors.contains(.cannotComplete) { return .unresponsive }
         if errors.contains(.invalidUIElement) { return .invalid }
         return errors.allSatisfy { $0 == .success } ? .applied : .refused
