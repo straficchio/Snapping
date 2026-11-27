@@ -13,6 +13,9 @@ enum SystemTiling {
     static var optionAcceleratorEnabled: Bool { bool("EnableTilingOptionAccelerator") }
 
     private static func bool(_ key: String) -> Bool {
+        // Window tiling arrived with macOS 15. Before that there is no key and
+        // no switch, and nothing to warn about.
+        guard #available(macOS 15, *) else { return false }
         if let value = CFPreferencesCopyAppValue(key as CFString, domain) as? NSNumber {
             return value.boolValue
         }
