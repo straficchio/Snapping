@@ -95,13 +95,11 @@ final class DragProcessor {
 
     /// Center (or un-center) the window focused in the frontmost app.
     func bringFocusedWindowToCenter() {
-        guard settings.snappingEnabled else { return }
+        guard settings.snappingEnabled, commandsAllowed("bring to center") else { return }
         guard let info = windows.focusedWindow() else {
             snapLog("bring to center: no focused window")
             return
         }
-        target = nil
-        targetAX = nil
         if let entry = layout.entries[info.windowID] {
             if entry.placement == .centered {
                 restoreExact(entry)
@@ -114,6 +112,14 @@ final class DragProcessor {
     }
 
     var isRunning: Bool { tap.isRunning }
+
+    /// Commands are ignored while the mouse button is down: they would act on
+    /// windows the press in progress is still using.
+    private func commandsAllowed(_ name: String) -> Bool {
+        if case .idle = mode { return true }
+        snapLog("\(name): ignored, a press is in progress")
+        return false
+    }
 
     // MARK: Events
 
@@ -612,7 +618,7 @@ final class DragProcessor {
 
     private func centerFreeWindow(_ info: WindowInfo) {
         let frame = centeredFrame(around: info.frame)
-        if let ax = axElement(for: info) {
+        if let ax = windows.axElement(pid: info.pid, windowID: info.windowID) {
             windows.setFrame(ax, to: frame)
         }
         windows.bringToFront(pid: info.pid, windowID: info.windowID)
@@ -653,7 +659,7 @@ final class DragProcessor {
     /// Assign every open window to the closest free landing zone on its screen
     /// (best-matching windows pick first). Windows with no zone left stay free.
     func snapAllWindows() {
-        guard settings.snappingEnabled else { return }
+        guard settings.snappingEnabled, commandsAllowed("snap all") else { return }
         let snapshot = windows.snapshot()
         layout.prune(liveIDs: snapshot.liveIDs)
 
