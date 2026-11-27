@@ -304,8 +304,8 @@ final class ShortcutRecorder: NSButton {
             onChange?(nil)
             return
         }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard !modifiers.isEmpty else {
+        let modifiers = event.modifierFlags.intersection(Shortcut.supportedModifiers)
+        guard Shortcut.isRecordable(keyCode: code, modifiers: modifiers) else {
             NSSound.beep()
             return
         }

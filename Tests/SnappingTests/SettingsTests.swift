@@ -29,6 +29,18 @@ final class ShortcutTests: XCTestCase {
                        UInt32(cmdKey | controlKey | optionKey | shiftKey))
     }
 
+    func testRecordableCombinations() {
+        XCTAssertFalse(Shortcut.isRecordable(keyCode: kVK_ANSI_A, modifiers: []))
+        XCTAssertFalse(Shortcut.isRecordable(keyCode: kVK_ANSI_A, modifiers: .shift))
+        XCTAssertFalse(Shortcut.isRecordable(keyCode: kVK_LeftArrow, modifiers: [.shift, .function]))
+        XCTAssertFalse(Shortcut.isRecordable(keyCode: kVK_Space, modifiers: [.shift, .capsLock]))
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_F5, modifiers: .shift))
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_F13, modifiers: [.shift, .function]))
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_ANSI_A, modifiers: .option))
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_ANSI_A, modifiers: [.shift, .control]))
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_ANSI_S, modifiers: Shortcut.supportedModifiers))
+    }
+
     func testCarbonModifiersFollowTheFlags() {
         let flags: NSEvent.ModifierFlags = [.command, .shift]
         let s = Shortcut(keyCode: kVK_ANSI_A, modifiers: flags.rawValue, display: "A")

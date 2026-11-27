@@ -19,6 +19,21 @@ struct Shortcut: Equatable {
         NSEvent.ModifierFlags(rawValue: modifiers)
     }
 
+    private static let functionKeys: Set<Int> = [
+        kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
+        kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+    ]
+
+    /// Whether a combination may be recorded as a global shortcut. Shift alone
+    /// types characters and extends selections, so it would swallow ordinary
+    /// input everywhere; with a function key it is harmless.
+    static func isRecordable(keyCode: Int, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let used = modifiers.intersection(supportedModifiers)
+        if used.isEmpty { return false }
+        if used == .shift { return functionKeys.contains(keyCode) }
+        return true
+    }
+
     /// e.g. "⌃⌥⇧⌘S"
     var displayText: String {
         let f = modifierFlags
