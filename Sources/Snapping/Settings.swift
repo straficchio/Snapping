@@ -43,6 +43,16 @@ enum DragModifier: String, CaseIterable {
     var includesOption: Bool {
         requiredFlags.contains(.maskAlternate)
     }
+
+    /// Compact symbol form for the custom menu hint, e.g. "⌃⌥".
+    var symbols: String {
+        var s = ""
+        if requiredFlags.contains(.maskControl) { s += "⌃" }
+        if requiredFlags.contains(.maskAlternate) { s += "⌥" }
+        if requiredFlags.contains(.maskShift) { s += "⇧" }
+        if requiredFlags.contains(.maskCommand) { s += "⌘" }
+        return s
+    }
 }
 
 /// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
