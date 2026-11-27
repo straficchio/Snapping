@@ -190,7 +190,9 @@ final class DragProcessor {
         expansion = nil
         candidate = nil
         mode = .idle
-        if !layout.entries.isEmpty {
+        // A press over no window prunes only with the modifier, where a seam
+        // press may be about to use the layout.
+        if !layout.entries.isEmpty, target != nil || settings.modifier.isHeld(in: flags) {
             layout.prune(liveIDs: snapshot.liveIDs)
         }
         windows.pruneCache(liveIDs: snapshot.liveIDs)
