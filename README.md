@@ -129,7 +129,8 @@ menu-bar symbol is unchanged.
 |---|---|
 | `EventTap.swift` | active session CGEventTap, event swallowing |
 | `DragProcessor.swift` | modifier-drag / resize / double-click state machine |
-| `ResizeGeometry.swift` | resize arithmetic (clamping, magnet, shared grid lines) |
+| `ResizeGeometry.swift` | edge hit testing and resize arithmetic (clamping, magnet, shared grid lines) |
+| `SnapAllPlanner.swift` | which window takes which zone in Snap All |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
 | `PreviewHUD.swift` | active-target preview panel |
