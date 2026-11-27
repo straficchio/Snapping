@@ -104,9 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let trusted = AXIsProcessTrusted()
         if trusted {
-            let item = NSMenuItem(title: "Snapping Active", action: #selector(toggleSnapping), keyEquivalent: "")
-            item.target = self
-            item.state = settings.snappingEnabled ? .on : .off
+            let view = SnappingActiveMenuItemView(frame: NSRect(x: 0, y: 0, width: 380, height: 22))
+            view.checked = settings.snappingEnabled
+            view.modifierSymbols = settings.modifier.symbols
+            view.onToggle = { [weak self] in self?.toggleSnapping() }
+            let item = NSMenuItem()
+            item.view = view
             menu.addItem(item)
         } else {
             let item = NSMenuItem(title: "Accessibility Permission Required — Click to Grant",
