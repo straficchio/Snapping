@@ -12,7 +12,7 @@ struct SnapEntry {
     let windowID: CGWindowID
     var frame: CGRect            // current region (CG coordinates, gaps applied)
     let originalFrame: CGRect    // pre-snap frame, restored when dragged away
-    let screenID: CGDirectDisplayID
+    var screenID: CGDirectDisplayID
     var placement: Placement = .tiled
     /// State to undo a centering on a second modifier-double-click: the frame
     /// and whether the window was tiled before being centered.
@@ -24,7 +24,27 @@ struct SnapEntry {
 /// Regions are what split candidates operate on, and neighbors are resized
 /// when a region is split or a shared edge is dragged.
 final class SnapLayout {
-    private(set) var entries: [CGWindowID: SnapEntry] = [:]
+    private(set) var entries: [CGWindowID: SnapEntry] = [:] {
+        didSet { voidCache.removeAll() }
+    }
+
+    /// Void rectangles per screen. The search is costly and runs on drag
+    /// events, while its inputs (the entries, the gap, the screen's visible
+    /// frame, and the window left out) rarely change between two of them.
+    private var voidCache: [CGDirectDisplayID: (gap: CGFloat, visible: CGRect,
+                                                excluding: CGWindowID?, rects: [CGRect])] = [:]
+
+    func voids(on screenID: CGDirectDisplayID, gap: CGFloat, visible: CGRect,
+               excluding draggedID: CGWindowID? = nil,
+               compute: () -> [CGRect]) -> [CGRect] {
+        if let cached = voidCache[screenID], cached.gap == gap, cached.visible == visible,
+           cached.excluding == draggedID {
+            return cached.rects
+        }
+        let rects = compute()
+        voidCache[screenID] = (gap, visible, draggedID, rects)
+        return rects
+    }
 
     func isTiled(_ id: CGWindowID) -> Bool {
         entries[id]?.placement == .tiled
@@ -52,6 +72,27 @@ final class SnapLayout {
     func prune(liveIDs: Set<CGWindowID>) {
         for id in entries.keys where !liveIDs.contains(id) {
             entries.removeValue(forKey: id)
+        }
+    }
+
+    /// Re-resolve which display each tile is on. Displays come and go, and a
+    /// window can end up on another one without being moved by us.
+    func resolveScreens() {
+        for (id, var entry) in entries {
+            guard let screen = Geometry.screen(
+                containing: CGPoint(x: entry.frame.midX, y: entry.frame.midY)) else { continue }
+            entry.screenID = Geometry.screenNumber(of: screen)
+            entries[id] = entry
+        }
+    }
+
+    /// Take each tile's frame from the window server again. When a display
+    /// disappears the system moves its windows; the registry has to follow.
+    func refreshFrames(_ frame: (CGWindowID) -> CGRect?) {
+        for (id, var entry) in entries {
+            guard let live = frame(id), live.width > 0, live.height > 0 else { continue }
+            entry.frame = live
+            entries[id] = entry
         }
     }
 }

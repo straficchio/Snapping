@@ -13,8 +13,14 @@ final class ZoneMapOverlay {
             guard let ctx = NSGraphicsContext.current?.cgContext else { return }
             for zone in zones {
                 let ns = Geometry.toNS(zone)
-                let local = ns.offsetBy(dx: -windowFrameOrigin.x, dy: -windowFrameOrigin.y)
-                let path = CGPath(roundedRect: local, cornerWidth: 10, cornerHeight: 10, transform: nil)
+                let origin = window?.frame.origin ?? .zero
+                let local = ns.offsetBy(dx: -origin.x, dy: -origin.y)
+                // CGPath requires a finite rect and a radius that fits inside it.
+                guard local.width > 0, local.height > 0,
+                      local.width.isFinite, local.height.isFinite,
+                      local.minX.isFinite, local.minY.isFinite else { continue }
+                let radius = min(10, local.width / 2, local.height / 2)
+                let path = CGPath(roundedRect: local, cornerWidth: radius, cornerHeight: radius, transform: nil)
                 ctx.addPath(path)
                 ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.22).cgColor)
                 ctx.setLineWidth(1)
@@ -24,8 +30,6 @@ final class ZoneMapOverlay {
                 ctx.fillPath()
             }
         }
-
-        var windowFrameOrigin: CGPoint = .zero
     }
 
     func show(on screen: NSScreen, belowWindowID: CGWindowID, extraZones: [CGRect] = []) {
@@ -46,9 +50,13 @@ final class ZoneMapOverlay {
             panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
             panel.isReleasedWhenClosed = false
             let view = MapView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            view.windowFrameOrigin = screen.frame.origin
+            view.autoresizingMask = [.width, .height]
             panel.contentView = view
             panels[id] = panel
+        }
+        // The display may have moved or changed size since the panel was made.
+        if panel.frame != screen.frame {
+            panel.setFrame(screen.frame, display: false)
         }
         guard let view = panel.contentView as? MapView else { return }
         let work = Geometry.toCG(screen.visibleFrame).insetBy(dx: Settings.shared.gap, dy: Settings.shared.gap)

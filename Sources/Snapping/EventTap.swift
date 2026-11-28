@@ -10,12 +10,18 @@ final class EventTap {
     private var runLoopSource: CFRunLoopSource?
     /// Return true to consume the event (native handling suppressed).
     private let onEvent: (CGEventType, CGEvent) -> Bool
+    /// Called after the system disabled the tap, which means events were missed.
+    private let onInterrupted: () -> Void
 
-    init(onEvent: @escaping (CGEventType, CGEvent) -> Bool) {
+    init(onEvent: @escaping (CGEventType, CGEvent) -> Bool, onInterrupted: @escaping () -> Void) {
         self.onEvent = onEvent
+        self.onInterrupted = onInterrupted
     }
 
     var isRunning: Bool { tap != nil }
+
+    /// False when the tap exists but the system has switched it off.
+    var isEnabled: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
     @discardableResult
     func start() -> Bool {
@@ -34,6 +40,7 @@ final class EventTap {
                 let me = Unmanaged<EventTap>.fromOpaque(refcon).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
                     me.reenable()
+                    me.onInterrupted()
                     return Unmanaged.passUnretained(event)
                 }
                 if me.onEvent(type, event) {
@@ -66,7 +73,10 @@ final class EventTap {
         tap = nil
     }
 
-    private func reenable() {
-        if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+    /// An active tap without Accessibility permission can block input for the
+    /// whole session, so it is only switched back on while trusted.
+    func reenable() {
+        guard AXIsProcessTrusted(), let tap else { return }
+        CGEvent.tapEnable(tap: tap, enable: true)
     }
 }

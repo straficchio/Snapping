@@ -37,14 +37,11 @@ final class PreviewHUD {
         panel.contentView?.addSubview(effectView)
     }
 
-    var isVisible: Bool { panel.isVisible }
-
     /// Show or move the HUD to a target frame (CG coordinates).
     func show(frame: CGRect, belowWindowID: CGWindowID, animated: Bool) {
         let nsFrame = Geometry.toNS(frame)
         if !panel.isVisible {
             panel.setFrame(nsFrame, display: true)
-            // Keep the dragged window visible above its own preview,
             // Keep the dragged window visible above its own preview.
             panel.order(.below, relativeTo: Int(belowWindowID))
             if !panel.isVisible { panel.orderFrontRegardless() }

@@ -12,6 +12,8 @@ final class SettingsWindow {
     var recordingChanged: ((Bool) -> Void)?
     /// Called when the drag modifier changes.
     var modifierChanged: (() -> Void)?
+    /// Enabled only while adoption is on.
+    private weak var adoptToleranceControl: NSPopUpButton?
 
     func show() {
         if window == nil { window = makeWindow() }
@@ -114,6 +116,27 @@ final class SettingsWindow {
                tooltip: "Outline every landing zone on screen while dragging.",
                control: zoneMap)
 
+        // Adopt windows already on a zone
+        let adopt = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleAdopt(_:)))
+        adopt.state = settings.adoptWindows ? .on : .off
+        addRow(grid, "Adopt Windows Already on a Zone",
+               tooltip: "When Snapping starts, treat windows that are already sitting on a zone as tiled and align them to it.",
+               control: adopt)
+
+        let adoptTolerance = NSPopUpButton()
+        for t in [2.0, 4.0, 8.0, 12.0, 20.0] {
+            adoptTolerance.addItem(withTitle: "\(Int(t)) pt")
+            adoptTolerance.lastItem?.representedObject = t
+        }
+        adoptTolerance.selectItem(withTitle: "\(Int(settings.adoptTolerance)) pt")
+        adoptTolerance.target = self
+        adoptTolerance.action = #selector(pickAdoptTolerance(_:))
+        adoptTolerance.isEnabled = settings.adoptWindows
+        addRow(grid, "Adoption Margin",
+               tooltip: "How far a window may be from a zone's edges and still count as already on it.",
+               control: adoptTolerance)
+        self.adoptToleranceControl = adoptTolerance
+
         // Free-edge snapping
         let snapEdge = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSnapEdge(_:)))
         snapEdge.state = settings.snapEdgeToZones ? .on : .off
@@ -133,19 +156,6 @@ final class SettingsWindow {
         addRow(grid, "Gap",
                tooltip: "Space between snapped windows and at screen edges.",
                control: gap)
-
-        // Edge trigger width
-        let edge = NSPopUpButton()
-        for t in [4.0, 8.0, 12.0, 20.0, 32.0] {
-            edge.addItem(withTitle: "\(Int(t)) pt")
-            edge.lastItem?.representedObject = t
-        }
-        edge.selectItem(withTitle: "\(Int(settings.edgeThreshold)) pt")
-        edge.target = self
-        edge.action = #selector(pickEdge(_:))
-        addRow(grid, "Edge Trigger Width",
-               tooltip: "How close to a window edge you must press to resize it.",
-               control: edge)
 
         if grid.numberOfColumns > 1 {
             grid.column(at: 0).xPlacement = .trailing
@@ -240,16 +250,23 @@ final class SettingsWindow {
         settings.showZoneMap = sender.state == .on
     }
 
+    @objc private func toggleAdopt(_ sender: NSButton) {
+        settings.adoptWindows = sender.state == .on
+        adoptToleranceControl?.isEnabled = settings.adoptWindows
+    }
+
+    @objc private func pickAdoptTolerance(_ sender: NSPopUpButton) {
+        if let value = sender.selectedItem?.representedObject as? Double {
+            settings.adoptTolerance = value
+        }
+    }
+
     @objc private func toggleSnapEdge(_ sender: NSButton) {
         settings.snapEdgeToZones = sender.state == .on
     }
 
     @objc private func pickGap(_ sender: NSPopUpButton) {
         if let value = sender.selectedItem?.representedObject as? Double { settings.gap = value }
-    }
-
-    @objc private func pickEdge(_ sender: NSPopUpButton) {
-        if let value = sender.selectedItem?.representedObject as? Double { settings.edgeThreshold = value }
     }
 }
 
@@ -263,6 +280,9 @@ final class ShortcutRecorder: NSButton {
     var onRecordingChanged: ((Bool) -> Void)?
 
     private var monitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
+    /// Only one recorder captures keys at a time.
+    private static weak var active: ShortcutRecorder?
 
     init() {
         super.init(frame: .zero)
@@ -283,6 +303,23 @@ final class ShortcutRecorder: NSButton {
 
     @objc private func beginRecording() {
         guard monitor == nil else { return }
+        Self.active?.stopRecording()
+        Self.active = self
+        // Keys only arrive while the window is key, and losing key status is
+        // what ends a recording nobody finished.
+        if let window {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKey()
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in self?.stopRecording() })
+            }
+        }
+        // Also covers a window that never became key.
+        windowObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.stopRecording() })
         title = "Press keys…"
         onRecordingChanged?(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -304,8 +341,8 @@ final class ShortcutRecorder: NSButton {
             onChange?(nil)
             return
         }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard !modifiers.isEmpty else {
+        let modifiers = event.modifierFlags.intersection(Shortcut.supportedModifiers)
+        guard Shortcut.isRecordable(keyCode: code, modifiers: modifiers) else {
             NSSound.beep()
             return
         }
@@ -321,6 +358,9 @@ final class ShortcutRecorder: NSButton {
         let wasRecording = monitor != nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        if Self.active === self { Self.active = nil }
         updateTitle()
         if wasRecording { onRecordingChanged?(false) }
     }
