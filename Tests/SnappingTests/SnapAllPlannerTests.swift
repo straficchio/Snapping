@@ -60,6 +60,16 @@ final class SnapAllPlannerTests: XCTestCase {
         assertRect(result.last?.frame, zones[2])
     }
 
+    /// Equal matches are ordered by window ID, not by the order the window
+    /// list happened to have, so a contested zone is stable.
+    func testEqualMatchesAreOrderedByWindowID() {
+        let frame = CGRect(x: 300, y: 240, width: 600, height: 460)
+        for windows in [[window(9, frame), window(3, frame)], [window(3, frame), window(9, frame)]] {
+            let result = SnapAllPlanner.assign(windows, gap: gap)
+            XCTAssertEqual(result.map(\.id), [3, 9])
+        }
+    }
+
     func testAssignedZonesNeverOverlapAndSomeWindowsStayFree() {
         let big = work.insetBy(dx: 20, dy: 20)
         let result = assign((1...6).map { window(CGWindowID($0), big.offsetBy(dx: CGFloat($0), dy: 0)) })

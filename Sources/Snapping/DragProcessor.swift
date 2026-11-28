@@ -111,11 +111,33 @@ final class DragProcessor {
         }
     }
 
+    /// Displays were added, removed or rearranged. Overlays are positioned for
+    /// the old arrangement; the registry may put a window on a display that no
+    /// longer exists. A press in progress keeps its own state.
+    func screensChanged() {
+        hud.hide()
+        zoneMap.hide()
+        candidate = nil
+        expansion = nil
+        let snapshot = windows.snapshot()
+        layout.prune(liveIDs: snapshot.liveIDs)
+        windows.pruneCache(liveIDs: snapshot.liveIDs)
+        layout.refreshFrames { self.windows.liveFrame(of: $0) }
+        layout.resolveScreens()
+        snapLog("displays changed: \(NSScreen.screens.count) display(s), \(layout.entries.count) tile(s) kept")
+    }
+
     /// Center (or un-center) the window focused in the frontmost app.
     func bringFocusedWindowToCenter() {
         guard settings.snappingEnabled, commandsAllowed("bring to center") else { return }
         guard let info = windows.focusedWindow() else {
             snapLog("bring to center: no focused window")
+            return
+        }
+        // A dialog or a full-screen window is not part of the grid.
+        if let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
+           windows.isExcludedFromTiling(ax) {
+            snapLog("bring to center: #\(info.windowID) is a dialog, panel or full screen")
             return
         }
         if let entry = layout.entries[info.windowID] {
@@ -185,6 +207,8 @@ final class DragProcessor {
     // MARK: Events
 
     private var sawFirstEvent = false
+    /// Whether the event-clock comparison has already been reported.
+    private var loggedClockMismatch = false
 
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
         guard settings.snappingEnabled else { return false }
@@ -199,7 +223,15 @@ final class DragProcessor {
             // A mouse down that waited for its answer (event times are on the
             // uptime clock) may have gone on to an app meanwhile. The session's
             // button state tells, see `tapWasInterrupted`: then it is the app's.
-            let age = ProcessInfo.processInfo.systemUptime - TimeInterval(event.timestamp) / 1_000_000_000
+            let uptime = ProcessInfo.processInfo.systemUptime
+            let age = uptime - TimeInterval(event.timestamp) / 1_000_000_000
+            // Event times are on the uptime clock, but the two can disagree
+            // after a sleep. Report that once: when they do, no event looks
+            // stale and the check quietly stops working.
+            if !loggedClockMismatch, age < -1 || age > 3600 {
+                loggedClockMismatch = true
+                snapLog(String(format: "event clock is %.0f s off system uptime; stale-event checks will not fire", age))
+            }
             if age > 0.25, age < 60 {
                 let passedOn = CGEventSource.buttonState(.combinedSessionState, button: .left)
                 snapLog(String(format: "mouse down %.2f s old, a mouse down passed on: \(passedOn)", age))
@@ -254,7 +286,6 @@ final class DragProcessor {
             mode = .passthrough
             return false
         }
-        snapLog("mouseDown at (\(Int(location.x)), \(Int(location.y))) target=\(target.map { "\($0.ownerName)#\($0.windowID)" } ?? "nil")")
 
         let modifierHeld = settings.modifier.isHeld(in: flags)
 
@@ -322,7 +353,12 @@ final class DragProcessor {
                         var alliesByEdge: [Edge: [CGWindowID]] = [:]
                         var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
                         for edge in edges {
-                            let group = lineGroup(of: entry, edge: edge, liveFrame: live)
+                            // A corner drag moves two lines at once: follow
+                            // the tiles that meet at the corners too, or one
+                            // line is left behind and the primary grows over
+                            // the diagonal tile.
+                            let group = lineGroup(of: entry, edge: edge, liveFrame: live,
+                                                  includeCornerTouches: edges.count > 1)
                             neighborsByEdge[edge] = group.far
                             alliesByEdge[edge] = group.allies
                             for id in group.far + group.allies {
@@ -697,7 +733,11 @@ final class DragProcessor {
               dragged,
               let ax = axElement(for: target)
         else {
-            snapLog("mouseUp no-commit (target=\(target != nil) modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
+            // A plain click is not worth a line: log only a press that
+            // actually dragged or previewed a zone.
+            if dragActive || previewWithheld {
+                snapLog("mouseUp no-commit (modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
+            }
             // The move may not have shown during the drag: a single jump, or
             // the modifier released just before the button.
             if let target, dragActive { detachIfMoved(target, at: location) }
@@ -712,19 +752,31 @@ final class DragProcessor {
             takeover(target, ax: ax, otherID: otherID)
         default:
             // A cached element can outlive its window: look it up again once.
-            if windows.setFrame(ax, to: candidate.frame) == .invalid {
+            var result = windows.setFrame(ax, to: candidate.frame)
+            var element: AXUIElement? = ax
+            if result == .invalid {
                 windows.invalidate(windowID: target.windowID)
                 targetAX = nil
-                if let retry = axElement(for: target) {
-                    windows.setFrame(retry, to: candidate.frame)
+                element = axElement(for: target)
+                if let retry = element {
+                    result = windows.setFrame(retry, to: candidate.frame)
                 }
+            }
+            // The registry keeps the frame the window really has. An app can
+            // take a different size, and a window left over the screen edge
+            // is moved back inside it.
+            var committed = candidate.frame
+            if result != .unresponsive, let element {
+                committed = observedFrame(of: element, requested: candidate.frame)
             }
             if let neighborID = candidate.neighborID,
                let neighborFrame = candidate.neighborFrame,
                let entry = layout.entries[neighborID],
                let neighborAX = windows.axElement(pid: entry.pid, windowID: neighborID) {
-                if windows.setFrame(neighborAX, to: neighborFrame) == .applied {
-                    layout.updateFrame(neighborID, frame: neighborFrame)
+                let neighborResult = windows.setFrame(neighborAX, to: neighborFrame)
+                if neighborResult == .applied || neighborResult == .refused {
+                    layout.updateFrame(neighborID,
+                                       frame: observedFrame(of: neighborAX, requested: neighborFrame))
                 } else {
                     layout.remove(neighborID)
                 }
@@ -735,7 +787,7 @@ final class DragProcessor {
             layout.register(SnapEntry(
                 pid: target.pid,
                 windowID: target.windowID,
-                frame: candidate.frame,
+                frame: committed,
                 originalFrame: original,
                 screenID: screenID
             ))
@@ -754,11 +806,12 @@ final class DragProcessor {
         windows.setFrame(ax, to: b.frame)
         windows.setFrame(bAX, to: a.frame)
         // The regions are exchanged, and with them the displays they are on.
+        // What each window really became is what the registry keeps.
         var movedA = a
-        movedA.frame = b.frame
+        movedA.frame = observedFrame(of: ax, requested: b.frame)
         movedA.screenID = b.screenID
         var movedB = b
-        movedB.frame = a.frame
+        movedB.frame = observedFrame(of: bAX, requested: a.frame)
         movedB.screenID = a.screenID
         layout.register(movedA)
         layout.register(movedB)
@@ -775,15 +828,17 @@ final class DragProcessor {
         layout.remove(otherID)
         windows.setFrame(ax, to: b.frame)
         layout.register(SnapEntry(pid: target.pid, windowID: target.windowID,
-                                  frame: b.frame,
+                                  frame: observedFrame(of: ax, requested: b.frame),
                                   originalFrame: detachedEntry?.originalFrame ?? target.frame,
                                   screenID: b.screenID))
     }
 
     private func centerWindow(_ entry: SnapEntry) {
         let frame = centeredFrame(around: entry.frame)
+        var actual = frame
         if let ax = windows.axElement(pid: entry.pid, windowID: entry.windowID) {
             windows.setFrame(ax, to: frame)
+            actual = observedFrame(of: ax, requested: frame)
         }
         windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
         var updated = entry
@@ -792,11 +847,11 @@ final class DragProcessor {
             updated.centeredFrom = entry.frame
             updated.centeredFromTiled = entry.placement == .tiled
         }
-        updated.frame = frame
+        updated.frame = actual
         updated.placement = .centered
         layout.register(updated)
         Haptics.levelChange()
-        snapLog("centered #\(entry.windowID) at \(frame)")
+        snapLog("centered #\(entry.windowID) at \(actual)")
     }
 
     private func centerFreeWindow(_ info: WindowInfo) {
@@ -851,6 +906,8 @@ final class DragProcessor {
         for info in snapshot.windows {
             guard info.frame.width > 80, info.frame.height > 60,
                   let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
+                  // Dialogs, sheets and full-screen windows are not tiles.
+                  !windows.isExcludedFromTiling(ax),
                   let screen = Geometry.screen(containing: CGPoint(x: info.frame.midX, y: info.frame.midY))
             else { continue }
             let sid = Geometry.screenNumber(of: screen)
@@ -865,12 +922,19 @@ final class DragProcessor {
         for assignment in SnapAllPlanner.assign(candidates, gap: settings.gap) {
             guard let (info, ax, screenID) = found[assignment.id] else { continue }
             let frame = assignment.frame
-            windows.setFrame(ax, to: frame)
+            // One action for many windows: do not wait a second on each app
+            // that stopped answering. Such a window is left as it is.
+            let result = windows.setFrame(ax, to: frame, stopAtTimeout: true)
+            guard result == .applied || result == .refused else {
+                snapLog("snap all: left #\(info.windowID) (\(result))")
+                continue
+            }
+            let actual = observedFrame(of: ax, requested: frame)
             let original = layout.entries[info.windowID]?.originalFrame ?? info.frame
             layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
-                                      frame: frame, originalFrame: original,
+                                      frame: actual, originalFrame: original,
                                       screenID: screenID))
-            snapLog("snap all: registered #\(info.windowID) at \(frame)")
+            snapLog("snap all: registered #\(info.windowID) at \(actual)")
             snapped += 1
         }
 
@@ -878,16 +942,65 @@ final class DragProcessor {
         snapLog("snap all: snapped \(snapped) of \(candidates.count) window(s)")
     }
 
+    /// Windows may already be sitting on a zone when the app starts: the
+    /// layout is what it looks like, even though nothing registered it. Adopt
+    /// the ones within the configured margin, align them exactly to their
+    /// zone and keep the frame they had for a later detach.
+    func adoptWindowsOnZones() {
+        guard settings.snappingEnabled, settings.adoptWindows,
+              commandsAllowed("adopt windows") else { return }
+        let snapshot = windows.snapshot()
+        layout.prune(liveIDs: snapshot.liveIDs)
+
+        var candidates: [ZoneAdoption.Window] = []
+        var found: [CGWindowID: (info: WindowInfo, ax: AXUIElement)] = [:]
+        for info in snapshot.windows {
+            guard info.frame.width >= settings.minWindowWidth,
+                  info.frame.height >= settings.minWindowHeight,
+                  layout.entries[info.windowID] == nil,
+                  let ax = windows.axElement(pid: info.pid, windowID: info.windowID),
+                  // A dialog, sheet, panel or full-screen window is not a tile.
+                  !windows.isExcludedFromTiling(ax),
+                  let screen = Geometry.screen(containing: CGPoint(x: info.frame.midX, y: info.frame.midY))
+            else { continue }
+            let visible = Geometry.toCG(screen.visibleFrame)
+            let work = visible.insetBy(dx: settings.gap, dy: settings.gap)
+            guard work.width > 0, work.height > 0 else { continue }
+            found[info.windowID] = (info, ax)
+            candidates.append(ZoneAdoption.Window(
+                id: info.windowID,
+                frame: info.frame,
+                screenID: Geometry.screenNumber(of: screen),
+                zones: Zones.gridZones(work: work, gap: settings.gap)))
+        }
+
+        var adopted = 0
+        for assignment in ZoneAdoption.assign(candidates, tolerance: settings.adoptTolerance) {
+            guard let (info, ax) = found[assignment.id] else { continue }
+            let result = windows.setFrame(ax, to: assignment.frame, stopAtTimeout: true)
+            guard result == .applied || result == .refused else { continue }
+            let frame = observedFrame(of: ax, requested: assignment.frame)
+            layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
+                                      frame: frame, originalFrame: info.frame,
+                                      screenID: assignment.screenID))
+            snapLog("adopted #\(info.windowID) at \(frame)")
+            adopted += 1
+        }
+        if adopted > 0 { snapLog("adopted \(adopted) window(s) already on a zone") }
+    }
+
     // MARK: Resize helpers
 
     /// For each resized edge with no neighbouring tiled window, the uncovered
-    /// area beside it that the window can expand into on release.
+    /// area beside it that the window can expand into on release. The window
+    /// being resized is left out: its live frame is not its registered one.
     private func emptyResizeTargets(edges: [Edge], neighborsByEdge: [Edge: [CGWindowID]],
                                     frame: CGRect) -> [Edge: CGRect] {
         guard let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) else { return [:] }
         let voids = Zones.voids(screenID: Geometry.screenNumber(of: screen),
                                 layout: layout,
                                 visible: Geometry.toCG(screen.visibleFrame),
+                                excluding: target?.windowID,
                                 settings: settings)
         var targets: [Edge: CGRect] = [:]
         for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
@@ -917,11 +1030,14 @@ final class DragProcessor {
 
     /// The tiles that move with `edge` of `entry`: see `ResizeGeometry.lineGroup`.
     private func lineGroup(of entry: SnapEntry, edge: Edge,
-                           liveFrame: CGRect) -> (allies: [CGWindowID], far: [CGWindowID]) {
+                           liveFrame: CGRect,
+                           includeCornerTouches: Bool = false) -> (allies: [CGWindowID], far: [CGWindowID]) {
         let others = layout.entries(on: entry.screenID)
             .filter { $0.windowID != entry.windowID }
             .map { ResizeGeometry.Tile(id: $0.windowID, frame: $0.frame) }
-        return ResizeGeometry.lineGroup(edge: edge, primary: liveFrame, others: others, gap: settings.gap)
+        return ResizeGeometry.lineGroup(edge: edge, primary: liveFrame, others: others,
+                                        gap: settings.gap,
+                                        includeCornerTouches: includeCornerTouches)
     }
 
     private func clampedResizeDelta(edge: Edge, startFrames: [CGWindowID: CGRect],
@@ -989,14 +1105,26 @@ final class DragProcessor {
             unresponsive.insert(id)
             return
         }
-        if windows.setFrame(ax, to: frame, stopAtTimeout: whileDragging) == .unresponsive {
+        let result = windows.setFrame(ax, to: frame, stopAtTimeout: whileDragging)
+        if result == .unresponsive {
             unresponsive.insert(id)
             if whileDragging {
                 missedFrames[id] = frame
                 return
             }
         }
-        layout.updateFrame(id, frame: frame)
+        // The registry holds where windows are, not where they were put: an
+        // app can clamp a size or shift the origin. Only a drag skips the
+        // read-back; it would cost an extra Accessibility round trip per event.
+        var recorded = frame
+        if !whileDragging, result != .unresponsive,
+           let actual = windows.frameAfterWrite(ax) {
+            recorded = clampedToScreen(actual, requested: frame)
+            if recorded != actual {
+                windows.setFrame(ax, to: recorded, stopAtTimeout: true)
+            }
+        }
+        layout.updateFrame(id, frame: recorded)
     }
 
     /// The frame a resize starts from. A window whose app does not answer
@@ -1009,18 +1137,49 @@ final class DragProcessor {
     }
 
     /// Give the windows skipped during a resize the last frame meant for them.
+    /// The writes happen after the event callback returns: one may wait for
+    /// the Accessibility timeout on an app that stopped answering, and the tap
+    /// must never be held up that long. Then every tile's frame is taken from
+    /// the window server: frames written during the drag were not read back,
+    /// and the registry must hold what the screen shows.
     private func settleMissedFrames() {
         let missed = missedFrames
         missedFrames.removeAll()
         unresponsive.removeAll()
-        for (id, frame) in missed { applyFrame(id: id, frame: frame) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            for (id, frame) in missed { self.applyFrame(id: id, frame: frame) }
+            self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
+        }
     }
 
-    /// Show the screen's zone map, including the computed void variants.
+    /// Keep a window inside its screen's visible area. An app that refuses the
+    /// size it was given still takes the origin chosen for that size, which
+    /// can leave the window hanging over an edge.
+    private func clampedToScreen(_ frame: CGRect, requested: CGRect) -> CGRect {
+        let screen = Geometry.screen(containing: CGPoint(x: requested.midX, y: requested.midY))
+            ?? Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY))
+        guard let screen else { return frame }
+        return ResizeGeometry.clampPosition(of: frame, into: Geometry.toCG(screen.visibleFrame))
+    }
+
+    /// The frame a window has after a commit that asked for `requested`:
+    /// read back from the app, and moved back inside its screen if the app
+    /// took a different size.
+    private func observedFrame(of ax: AXUIElement?, requested: CGRect) -> CGRect {
+        guard let ax, let actual = windows.frameAfterWrite(ax) else { return requested }
+        let frame = clampedToScreen(actual, requested: requested)
+        if frame != actual { windows.setFrame(ax, to: frame, stopAtTimeout: true) }
+        return frame
+    }
+
+    /// Show the screen's zone map, including the computed void variants. The
+    /// dragged window itself is left out: it is not where the registry says.
     private func showZoneMap(on screen: NSScreen, belowWindowID: CGWindowID) {
         let visible = Geometry.toCG(screen.visibleFrame)
         let extras = Zones.voidZones(screenID: Geometry.screenNumber(of: screen),
-                                     layout: layout, visible: visible, settings: settings)
+                                     layout: layout, visible: visible,
+                                     excluding: belowWindowID, settings: settings)
         zoneMap.show(on: screen, belowWindowID: belowWindowID, extraZones: extras)
     }
 

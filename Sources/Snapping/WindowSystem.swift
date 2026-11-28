@@ -247,6 +247,48 @@ final class WindowSystem {
         axCache.removeValue(forKey: windowID)
     }
 
+    /// Subroles that a tiling action must leave alone: dialogs, sheets and
+    /// floating panels are not part of the grid.
+    private static let excludedSubroles: Set<String> = [
+        "AXDialog", "AXSystemDialog", "AXFloatingWindow", "AXSystemFloatingWindow", "AXSheet",
+    ]
+
+    /// True for a dialog, sheet, floating panel or a window in full screen:
+    /// Snap All and Bring to Center skip these.
+    func isExcludedFromTiling(_ ax: AXUIElement) -> Bool {
+        // These run for every window of a batch action: bound the wait for an
+        // app that stopped answering.
+        AXUIElementSetMessagingTimeout(ax, 0.2)
+        defer { AXUIElementSetMessagingTimeout(ax, 0) }
+        if let subrole = stringAttribute(ax, kAXSubroleAttribute), Self.excludedSubroles.contains(subrole) {
+            return true
+        }
+        return boolAttribute(ax, "AXFullScreen") == true
+    }
+
+    private func stringAttribute(_ ax: AXUIElement, _ name: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, name as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private func boolAttribute(_ ax: AXUIElement, _ name: String) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(ax, name as CFString, &value) == .success,
+              let number = value as? NSNumber else { return nil }
+        return number.boolValue
+    }
+
+    /// The frame a window actually has after a write. Apps clamp a size they
+    /// will not take (Finder below ~316 pt) and some shift the origin, so the
+    /// frame asked for is not always the frame in effect. The read is bounded
+    /// so an app that stops answering cannot hold up the caller for a second.
+    func frameAfterWrite(_ ax: AXUIElement) -> CGRect? {
+        AXUIElementSetMessagingTimeout(ax, 0.2)
+        defer { AXUIElementSetMessagingTimeout(ax, 0) }
+        return readFrame(of: ax).frame
+    }
+
     /// Forget elements of windows that are no longer on screen.
     func pruneCache(liveIDs: Set<CGWindowID>) {
         guard !axCache.isEmpty else { return }

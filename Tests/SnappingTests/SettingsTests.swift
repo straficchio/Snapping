@@ -72,10 +72,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.modifier, .command)
         XCTAssertTrue(settings.restoreOnUnsnap)
         XCTAssertEqual(settings.gap, 8)
-        XCTAssertEqual(settings.edgeThreshold, 12)
         XCTAssertFalse(settings.showZoneMap)
         XCTAssertTrue(settings.snappingEnabled)
         XCTAssertFalse(settings.snapEdgeToZones)
+        XCTAssertTrue(settings.adoptWindows)
+        XCTAssertEqual(settings.adoptTolerance, 8)
+    }
+
+    func testAdoptionSettingsRoundTrip() {
+        settings.adoptWindows = false
+        XCTAssertFalse(settings.adoptWindows)
+        for tolerance in [4.0, 8.0, 12.0, 20.0] {
+            settings.adoptTolerance = tolerance
+            XCTAssertEqual(settings.adoptTolerance, tolerance)
+        }
+        defaults.set(Double.nan, forKey: "adoptTolerance")
+        XCTAssertEqual(settings.adoptTolerance, 8)
     }
 
     func testEveryGapTheSettingsWindowOffersIsKept() {
@@ -96,8 +108,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.gap, 64)
         defaults.set("wide", forKey: "gap")
         XCTAssertEqual(settings.gap, 0)
-        defaults.set(Double.nan, forKey: "edgeThreshold")
-        XCTAssertEqual(settings.edgeThreshold, 12)
     }
 
     func testUnknownModifierFallsBackToTheDefault() {
@@ -137,5 +147,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.snapAllShortcut, .defaultSnapAll)
         store(keyCode: kVK_ANSI_X, modifiers: control | (1 << 30))   // unknown bits are dropped
         XCTAssertEqual(settings.snapAllShortcut?.modifiers, NSEvent.ModifierFlags.control.rawValue)
+    }
+
+    func testStoredShortcutDisplayIsSanitised() {
+        let control = Int(NSEvent.ModifierFlags.control.rawValue)
+        defaults.set(kVK_ANSI_K, forKey: "snapAllKeyCode")
+        defaults.set(control, forKey: "snapAllModifiers")
+        defaults.set(String(repeating: "S", count: 40), forKey: "snapAllDisplay")
+        XCTAssertEqual(settings.snapAllShortcut?.display, "S")        // the fallback
+        defaults.set("line\nbreak", forKey: "snapAllDisplay")
+        XCTAssertEqual(settings.snapAllShortcut?.display, "S")
+        defaults.set("F13", forKey: "snapAllDisplay")
+        XCTAssertEqual(settings.snapAllShortcut?.display, "S")
+        defaults.set("Key42", forKey: "snapAllDisplay")
+        XCTAssertEqual(settings.snapAllShortcut?.display, "Key42")
     }
 }

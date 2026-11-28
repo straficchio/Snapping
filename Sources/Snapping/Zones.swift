@@ -125,24 +125,32 @@ enum Zones {
             return SnapCandidate(kind: kind, frame: f, neighborID: entry.windowID, neighborFrame: nil)
         }
 
-        // 2b. The grid, unless its zone would land on an occupied tile.
+        // 2b. The grid, unless its zone would land on an occupied tile. The
+        //     dragged window does not occupy its old place any more: a zone
+        //     there is available (its own tile may well be where it lands).
         let gridCand = gridCandidate(at: mouse, visible: visible, settings: settings)
-        if let gridCand, !overlapsTiled(gridCand.frame, screenID: screenID, layout: layout) {
+        if let gridCand, !overlapsTiled(gridCand.frame, screenID: screenID,
+                                        layout: layout, excluding: draggedID) {
             return gridCand
         }
 
         // 2c. Ad-hoc void zone: exactly fills the uncovered space beside a
         //     tiled window when the fixed grid cannot be used there.
-        if let gapZone = voidCandidate(at: mouse, screenID: screenID, layout: layout, visible: visible, settings: settings) {
+        if let gapZone = voidCandidate(at: mouse, screenID: screenID, layout: layout,
+                                       visible: visible, excluding: draggedID,
+                                       settings: settings) {
             return gapZone
         }
         return gridCand
     }
 
     private static func overlapsTiled(_ frame: CGRect, screenID: CGDirectDisplayID,
-                                      layout: SnapLayout) -> Bool {
+                                      layout: SnapLayout,
+                                      excluding draggedID: CGWindowID?) -> Bool {
         let probe = frame.insetBy(dx: 1, dy: 1)
-        return layout.entries(on: screenID).contains { $0.frame.intersects(probe) }
+        return layout.entries(on: screenID).contains {
+            $0.windowID != draggedID && $0.frame.intersects(probe)
+        }
     }
 
     /// Fill-screen + grid only (no tiled-window interactions) — used while
@@ -168,8 +176,10 @@ enum Zones {
     /// fills the gap exactly.
     private static func voidCandidate(at mouse: CGPoint, screenID: CGDirectDisplayID,
                                       layout: SnapLayout, visible: CGRect,
+                                      excluding draggedID: CGWindowID?,
                                       settings: Settings) -> SnapCandidate? {
-        let rects = voids(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        let rects = voids(screenID: screenID, layout: layout, visible: visible,
+                          excluding: draggedID, settings: settings)
         // Pick the largest void containing the cursor.
         guard let full = rects.filter({ $0.contains(mouse) })
             .max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
@@ -183,8 +193,10 @@ enum Zones {
 
     /// The three variants of every void, for the zone-map overlay.
     static func voidZones(screenID: CGDirectDisplayID, layout: SnapLayout,
-                          visible: CGRect, settings: Settings) -> [CGRect] {
-        voids(screenID: screenID, layout: layout, visible: visible, settings: settings)
+                          visible: CGRect, excluding draggedID: CGWindowID? = nil,
+                          settings: Settings) -> [CGRect] {
+        voids(screenID: screenID, layout: layout, visible: visible,
+              excluding: draggedID, settings: settings)
             .flatMap { rect in
                 [SnapCandidate.Kind.Height.full, .top, .bottom]
                     .map { voidFrame(rect, height: $0, gap: settings.gap) }
@@ -194,10 +206,15 @@ enum Zones {
     /// Raw uncovered rectangles beside tiled windows (no height variants):
     /// those that border at least one tiled window along a seam, staying
     /// within that window's extent along the seam. Cached by the layout.
+    /// `excluding` is the window being dragged: it no longer occupies its
+    /// registered frame, so it must not block a zone.
     static func voids(screenID: CGDirectDisplayID, layout: SnapLayout,
-                      visible: CGRect, settings: Settings) -> [CGRect] {
-        layout.voids(on: screenID, gap: settings.gap, visible: visible) {
-            searchVoidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+                      visible: CGRect, excluding draggedID: CGWindowID? = nil,
+                      settings: Settings) -> [CGRect] {
+        layout.voids(on: screenID, gap: settings.gap, visible: visible,
+                     excluding: draggedID) {
+            searchVoidRects(screenID: screenID, layout: layout, visible: visible,
+                            excluding: draggedID, settings: settings)
         }
     }
 
@@ -219,11 +236,13 @@ enum Zones {
 
     /// The search behind `voids`: a maximal-rectangle search over uncovered strips.
     private static func searchVoidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
-                                        visible: CGRect, settings: Settings) -> [CGRect] {
+                                        visible: CGRect, excluding draggedID: CGWindowID?,
+                                        settings: Settings) -> [CGRect] {
         let g = settings.gap
         let work = visible.insetBy(dx: g, dy: g)
         guard work.width > 0, work.height > 0 else { return [] }
         let windows = layout.entries(on: screenID)
+            .filter { $0.windowID != draggedID }
         guard !windows.isEmpty else { return [] }
         let minW = max(settings.minWindowWidth, work.width * 0.08)
         let minH = max(settings.minWindowHeight, work.height * 0.08)

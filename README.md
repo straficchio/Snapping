@@ -4,7 +4,7 @@ A macOS window-snapping and layout-management app. Hold a modifier of your
 choice while dragging any window: a translucent preview shows the region the
 window will snap to, updating live as you drag. Release to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.2.
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.3.
 
 ## Mechanics
 
@@ -31,12 +31,18 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.2.
   (quarters); the neighbor takes the complement.
 - **Gaps**: full gap at screen edges; each window leaves half a gap at shared
   internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
+- **Adoption at start** (on by default): windows that are already sitting on a
+  zone when Snapping starts — within the adoption margin (default 8 pt) — are
+  treated as tiled and aligned exactly to that zone. Their pre-adoption frame is
+  kept, so dragging one away restores its size if that option is on. Dialogs,
+  sheets, floating panels and full-screen windows are never adopted.
 
 ### Window interactions (modifier held)
 
 - **Constrained resize**: drag a shared edge (or corner) between tiled windows —
   the grid line(s) move and every window touching them resizes live, respecting
-  minimum sizes. Presses in the gap seam work too. Releasing the modifier
+  minimum sizes. A corner moves both lines, including the diagonal tile at a
+  four-window junction. Presses in the gap seam work too. Releasing the modifier
   mid-drag reverts. When a dragged edge has no neighbouring window, the empty
   zone beside it is highlighted while dragging and, on release, the window
   expands to fill it (a 10 pt magnet also snaps the edge to zone lines).
@@ -63,12 +69,17 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.2.
 
 - **Snap all**: menu item / global shortcut — every open window on the current
   Space is moved to the closest free landing zone on its screen (best-matching
-  windows choose first). Windows with no zone left stay free. A lone window on a
-  screen may also take the whole screen, but only when it is already larger than
-  the biggest grid zone (the 2/3 one).
+  windows choose first; equal matches go to the same window every time).
+  Windows with no zone left stay free. A lone window on a screen may also take
+  the whole screen, but only when it is already larger than the biggest grid
+  zone (the 2/3 one). Dialogs, sheets, panels and full-screen windows are left
+  alone.
 - **Bring to Center**: menu item / global shortcut — centers the focused window
   exactly like a modifier-double-click on its title bar (and un-centers it if it
-  is already centered).
+  is already centered). Dialogs and full-screen windows are left alone.
+- **Display changes**: adding, removing or rearranging displays hides any
+  overlay, drops tiles whose windows are gone, and re-resolves which display
+  every tile is on.
 
 Edge/body resize interactions use an active event tap so the native
 resize/zoom is suppressed while we drive frames; ordinary moves stay native.
@@ -89,7 +100,10 @@ the locally signed bundle (the Accessibility grant is tied to its signature).
 On first launch, grant the accessibility permission ("Device Control and Data
 Access" on recent macOS). The build script signs with a local development
 certificate (`Scripts/dev-cert/`, created once) so the permission survives
-rebuilds; without it the signature is ad-hoc and the grant resets per build.
+rebuilds; without it the signature is ad-hoc and the grant resets per build. The
+bundle is assembled beside the target and swapped in only once it is complete,
+so a failed build never leaves a half-written app, and it is signed with the
+hardened runtime.
 
 ## Menu and settings
 
@@ -105,10 +119,11 @@ The menu bar item contains:
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
-restore size when dragging away, show zone map while dragging, snap free window
-edges to zones (default off — free windows keep the app's native edge resize),
-gap, edge trigger width, and the two global shortcuts (click a shortcut button,
-then press the new combination; Esc cancels, Delete clears).
+restore size when dragging away, show zone map while dragging, adopt windows
+already on a zone (with an adoption margin of 4, 8, 12 or 20 pt), snap free
+window edges to zones (default off — free windows keep the app's native edge
+resize), gap, and the two global shortcuts (click a shortcut button, then press
+the new combination; Esc cancels, Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
 
@@ -131,6 +146,7 @@ menu-bar symbol is unchanged.
 | `DragProcessor.swift` | modifier-drag / resize / double-click state machine |
 | `ResizeGeometry.swift` | edge hit testing and resize arithmetic (clamping, magnet, shared grid lines) |
 | `SnapAllPlanner.swift` | which window takes which zone in Snap All |
+| `ZoneAdoption.swift` | which windows are already on a zone at start |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
 | `PreviewHUD.swift` | active-target preview panel |

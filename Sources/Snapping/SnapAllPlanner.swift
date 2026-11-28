@@ -47,7 +47,12 @@ enum SnapAllPlanner {
         }
 
         // Best matches pick first, so a good fit is not taken by a poor one.
-        jobs.sort { $0.quality > $1.quality }
+        // Equal matches are ordered by window ID, not by the window list's
+        // z-order, so a contested zone goes to the same window every time.
+        jobs.sort {
+            if $0.quality != $1.quality { return $0.quality > $1.quality }
+            return $0.window.id < $1.window.id
+        }
 
         var claimed: [CGDirectDisplayID: [CGRect]] = [:]
         var assignments: [Assignment] = []

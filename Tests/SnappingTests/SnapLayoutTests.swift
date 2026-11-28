@@ -58,4 +58,14 @@ final class SnapLayoutTests: XCTestCase {
         layout.prune(liveIDs: [2, 9])
         XCTAssertEqual(Array(layout.entries.keys), [2])
     }
+
+    func testRefreshFramesTakesWhatTheWindowServerSays() {
+        let layout = SnapLayout()
+        layout.register(entry(1))
+        layout.register(entry(2))
+        let moved = CGRect(x: 400, y: 300, width: 500, height: 400)
+        layout.refreshFrames { $0 == 1 ? moved : nil }
+        XCTAssertEqual(layout.entries[1]?.frame, moved)
+        XCTAssertEqual(layout.entries[2]?.frame, entry(2).frame)   // no answer: kept
+    }
 }

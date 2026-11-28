@@ -313,15 +313,40 @@ final class ZoneCandidateTests: XCTestCase {
     }
 
     /// The dragged window's own tile is skipped for split, swap and takeover,
-    /// but still counts as occupied when grid zones are tested for overlap.
-    func testOwnTileIsNotASplitTargetButStillOccupiesTheGrid() throws {
+    /// and it does not occupy its old place for zones either: its own zone and
+    /// the zone beside it are free.
+    func testOwnTileDoesNotBlockZones() throws {
         let fx = try ScreenFixture(settings: settings)
-        let tile = fx.zone(width: 2, side: 0, height: 0)
+        // The dragged window sits in the right third, top.
         let layout = SnapLayout()
-        layout.register(fx.tile(100, tile))
-        let own = candidate(fx, at: fx.point(0.45, 0.5), dragged: 100, tiled: true, layout: layout)
-        XCTAssertEqual(own?.kind, .grid(side: .left, width: .twoThirds, height: .full))
-        let beside = candidate(fx, at: fx.point(0.70, 0.5), dragged: 100, tiled: true, layout: layout)
-        XCTAssertEqual(beside?.kind, .void(.full))
+        layout.register(fx.tile(100, fx.zone(width: 0, side: 1, height: 1)))
+        // Its own old region is a grid zone again, not a blocked one.
+        let own = candidate(fx, at: fx.point(0.90, 0.2), dragged: 100, tiled: true, layout: layout)
+        XCTAssertEqual(own?.kind, .grid(side: .right, width: .third, height: .top))
+        // Another window's wide tile still blocks the grid and leaves a void.
+        layout.register(fx.tile(101, fx.zone(width: 2, side: 0, height: 0)))
+        let blocked = candidate(fx, at: fx.point(0.72, 0.8), dragged: 100, tiled: true, layout: layout)
+        XCTAssertEqual(blocked?.kind, .void(.bottom))
+    }
+
+    /// The void search leaves the dragged tile out: it is not there any more,
+    /// so the space beside the remaining tiles is free.
+    func testVoidsIgnoreTheDraggedTile() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let left = fx.zone(width: 0, side: 0, height: 0)
+        let right = fx.zone(width: 0, side: 1, height: 0)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, left))
+        layout.register(fx.tile(101, right))
+        let both = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible,
+                               settings: settings)
+        XCTAssertEqual(both.count, 1)
+        let dragged = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible,
+                                  excluding: 100, settings: settings)
+        XCTAssertEqual(dragged.count, 1)
+        assertRect(dragged.first, CGRect(x: fx.work.minX, y: fx.work.minY,
+                                         width: right.minX - fx.gap - fx.work.minX,
+                                         height: fx.work.height))
+        XCTAssertGreaterThan(dragged[0].width, both[0].width)
     }
 }

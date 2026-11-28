@@ -27,14 +27,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
         settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
         settingsWindow.recordingChanged = { [weak self] recording in
-            self?.recordingCount += recording ? 1 : -1
+            guard let self else { return }
+            let wasRecording = recordingCount > 0
             if recording {
+                recordingCount += 1
+            } else {
+                // An unbalanced stop must not take the count below zero.
+                guard recordingCount > 0 else {
+                    snapLog("recorder stopped without a start; hot keys unchanged")
+                    return
+                }
+                recordingCount -= 1
+            }
+            if recordingCount > 0 {
                 HotKeyCenter.shared.unregister(id: 1)
                 HotKeyCenter.shared.unregister(id: 2)
-            } else {
+            } else if wasRecording {
                 // Re-register after capture (also picks up the new shortcut).
                 // Deferred so the recorder can finish its own callback.
-                DispatchQueue.main.async { self?.registerHotKeys() }
+                DispatchQueue.main.async { self.registerHotKeys() }
             }
         }
 
@@ -49,6 +60,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         registerHotKeys()
+
+        // Windows that are already on a zone should already count as tiled.
+        // Deferred a moment so login has settled and the window list is complete.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.processor.adoptWindowsOnZones()
+        }
 
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.async { [weak self] in self?.openSettings() }
@@ -96,6 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let started = self.processor.start()
                 if started {
                     snapLog("Accessibility granted, (re)starting event tap")
+                    if !wasTrusted {
+                        DispatchQueue.main.async { self.processor.adoptWindowsOnZones() }
+                    }
                 } else if !startFailed {
                     snapLog("event tap failed to start")
                 }
@@ -119,6 +139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Common modes: the tap keeps running while a menu or an alert is open,
         // so this check has to as well.
         RunLoop.main.add(permissionTimer, forMode: .common)
+
+        // Displays come and go, mirror, or change resolution: zones, screen
+        // IDs and overlays are all per display and must follow.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.processor.screensChanged()
+        }
     }
 
     private func promptForAccessibilityIfNeeded() {

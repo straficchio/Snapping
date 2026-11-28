@@ -116,9 +116,14 @@ enum ResizeGeometry {
 
     /// Tiles across `edge` of `frame`: about one gap away and alongside it.
     /// Apps can clamp applied frames by a few points, so the seam is accepted
-    /// with a tolerance. `minOverlap` asks for more than a touching corner.
+    /// with a tolerance. `minOverlap` asks for more than a touching corner;
+    /// `includeCornerTouches` does the opposite and also follows a tile that
+    /// meets `frame` exactly at a corner (the overlap along the seam is then
+    /// about minus one gap), which a corner drag needs to keep the whole cross
+    /// together.
     static func neighbors(across edge: Edge, of f: CGRect, among tiles: [Tile],
-                          gap g: CGFloat, minOverlap: CGFloat = 0) -> [CGWindowID] {
+                          gap g: CGFloat, minOverlap: CGFloat = 0,
+                          includeCornerTouches: Bool = false) -> [CGWindowID] {
         let tol = max(4, g / 2 + 2)
         return tiles.filter { tile in
             let o = tile.frame
@@ -138,7 +143,9 @@ enum ResizeGeometry {
                 seam = o.minY - f.maxY
                 overlap = min(o.maxX, f.maxX) - max(o.minX, f.minX)
             }
-            return overlap > 0 && overlap >= minOverlap && seam >= -2 && seam <= g + tol
+            let alongside = overlap > 0 && overlap >= minOverlap
+            let atCorner = includeCornerTouches && overlap > -g - 0.5
+            return (alongside || atCorner) && seam >= -2 && seam <= g + tol
         }.map(\.id)
     }
 
@@ -147,18 +154,23 @@ enum ResizeGeometry {
     /// tiles that face the primary would leave the others overlapped or apart.
     /// `far` are across the line and resize the opposite way; `allies` are on
     /// the primary's side and resize like it. `others` excludes the primary.
+    /// A corner drag passes `includeCornerTouches`: two lines move at once, and
+    /// a 2 × 2 grid has its two lines crossing where four tiles meet.
     static func lineGroup(edge: Edge, primary: CGRect, others: [Tile],
-                          gap: CGFloat) -> (allies: [CGWindowID], far: [CGWindowID]) {
+                          gap: CGFloat,
+                          includeCornerTouches: Bool = false) -> (allies: [CGWindowID], far: [CGWindowID]) {
         let frames = Dictionary(others.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
         var allies: [CGWindowID] = []
-        var far = neighbors(across: edge, of: primary, among: others, gap: gap)
+        var far = neighbors(across: edge, of: primary, among: others, gap: gap,
+                            includeCornerTouches: includeCornerTouches)
         var queue = far.map { (id: $0, isNear: false) }
         while !queue.isEmpty {
             let (id, isNear) = queue.removeFirst()
             guard let frame = frames[id] else { continue }
             let pool = others.filter { !allies.contains($0.id) && !far.contains($0.id) }
             let found = neighbors(across: isNear ? edge : edge.opposite, of: frame, among: pool,
-                                  gap: gap, minOverlap: 1)
+                                  gap: gap, minOverlap: 1,
+                                  includeCornerTouches: includeCornerTouches)
             for other in found {
                 if isNear { far.append(other) } else { allies.append(other) }
                 queue.append((other, !isNear))
@@ -272,6 +284,25 @@ enum ResizeGeometry {
     static func covers(_ frame: CGRect, anyOf others: [CGRect]) -> Bool {
         let probe = frame.insetBy(dx: 1, dy: 1)
         return others.contains { $0.intersects(probe) }
+    }
+
+    /// Move a frame inside `bounds`, keeping its size. An app that refuses a
+    /// size it was given keeps the origin chosen for that size, which can
+    /// leave the window over an edge; a frame larger than the bounds is
+    /// aligned to their origin instead.
+    static func clampPosition(of frame: CGRect, into bounds: CGRect) -> CGRect {
+        var r = frame
+        if r.width <= bounds.width {
+            r.origin.x = min(max(r.minX, bounds.minX), bounds.maxX - r.width)
+        } else {
+            r.origin.x = bounds.minX
+        }
+        if r.height <= bounds.height {
+            r.origin.y = min(max(r.minY, bounds.minY), bounds.maxY - r.height)
+        } else {
+            r.origin.y = bounds.minY
+        }
+        return r
     }
 
     /// A window resized about its fixed center: each dragged edge moves by

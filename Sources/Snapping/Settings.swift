@@ -64,10 +64,11 @@ final class Settings {
         static let modifier = "dragModifier"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
-        static let edgeThreshold = "edgeThreshold"
         static let showZoneMap = "showZoneMap"
         static let enabled = "snappingEnabled"
         static let snapEdge = "snapEdgeToZones"
+        static let adoptWindows = "adoptWindowsOnZones"
+        static let adoptTolerance = "adoptTolerance"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -76,10 +77,11 @@ final class Settings {
             Key.modifier: DragModifier.command.rawValue,
             Key.restore: true,
             Key.gap: 8.0,
-            Key.edgeThreshold: 12.0,
             Key.showZoneMap: false,
             Key.enabled: true,
             Key.snapEdge: false,
+            Key.adoptWindows: true,
+            Key.adoptTolerance: 8.0,
         ])
     }
 
@@ -119,10 +121,18 @@ final class Settings {
         set { defaults.set(Double(newValue), forKey: Key.gap) }
     }
 
-    /// Width of the screen-edge band that triggers side tiling.
-    var edgeThreshold: CGFloat {
-        get { length(Key.edgeThreshold, fallback: 12) }
-        set { defaults.set(Double(newValue), forKey: Key.edgeThreshold) }
+    /// Treat windows that are already on a landing zone as tiled when the app
+    /// starts. On by default: the layout is what it looks like.
+    var adoptWindows: Bool {
+        get { defaults.bool(forKey: Key.adoptWindows) }
+        set { defaults.set(newValue, forKey: Key.adoptWindows) }
+    }
+
+    /// How far (points) a window's edges may be from a zone's edges for the
+    /// window to count as already on it.
+    var adoptTolerance: CGFloat {
+        get { length(Key.adoptTolerance, fallback: 8) }
+        set { defaults.set(Double(newValue), forKey: Key.adoptTolerance) }
     }
 
     /// Stored values can be edited outside the app: keep lengths finite and
@@ -151,8 +161,21 @@ final class Settings {
         let modifiers = NSEvent.ModifierFlags(rawValue: stored).intersection(Shortcut.supportedModifiers)
         // Anything the recorder could not have written counts as unset.
         guard keyCode <= 0xFFFF, !modifiers.isEmpty else { return fallback }
-        let display = defaults.string(forKey: name + "Display") ?? fallback.display
+        let display = Self.sanitizedDisplay(defaults.string(forKey: name + "Display"))
+            ?? fallback.display
         return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue, display: display)
+    }
+
+    /// What the recorder writes is one character or "Key<code>", so anything
+    /// else (a long string, control characters) is not shown in the menu.
+    private static func sanitizedDisplay(_ text: String?) -> String? {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty, trimmed.count <= 8,
+              trimmed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else { return nil }
+        if trimmed.count == 1 { return trimmed }
+        if trimmed.hasPrefix("Key"), trimmed.dropFirst(3).allSatisfy(\.isNumber) { return trimmed }
+        return nil
     }
 
     private func writeShortcut(_ name: String, _ shortcut: Shortcut?) {

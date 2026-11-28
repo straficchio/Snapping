@@ -179,8 +179,10 @@ final class LineGroupTests: XCTestCase {
     private let bottomRight = CGRect(x: 724, y: 466.5, width: 708, height: 425.5)
 
     private func group(_ edge: Edge, _ primary: CGRect, _ others: [Tile],
-                       gap: CGFloat = 8) -> (allies: Set<CGWindowID>, far: Set<CGWindowID>) {
-        let g = ResizeGeometry.lineGroup(edge: edge, primary: primary, others: others, gap: gap)
+                       gap: CGFloat = 8,
+                       cornerTouches: Bool = false) -> (allies: Set<CGWindowID>, far: Set<CGWindowID>) {
+        let g = ResizeGeometry.lineGroup(edge: edge, primary: primary, others: others,
+                                         gap: gap, includeCornerTouches: cornerTouches)
         XCTAssertEqual(g.allies.count, Set(g.allies).count)
         XCTAssertEqual(g.far.count, Set(g.far).count)
         return (Set(g.allies), Set(g.far))
@@ -244,6 +246,70 @@ final class LineGroupTests: XCTestCase {
         let g = group(.right, a, [Tile(id: 2, frame: b), Tile(id: 3, frame: c), Tile(id: 4, frame: d)], gap: 0)
         XCTAssertEqual(g.far, [2])
         XCTAssertTrue(g.allies.isEmpty)
+    }
+
+    /// A corner press on the four-tile junction must bring the whole cross
+    /// along: both tiles across each line and both tiles on its far side.
+    /// A single-edge press must not.
+    func testCornerTouchesJoinBothLinesOfATwoByTwo() {
+        let others = [Tile(id: 2, frame: topRight), Tile(id: 3, frame: bottomLeft),
+                      Tile(id: 4, frame: bottomRight)]
+        let vertical = group(.right, topLeft, others, cornerTouches: true)
+        XCTAssertEqual(vertical.far, [2, 4])
+        XCTAssertEqual(vertical.allies, [3])
+        let horizontal = group(.bottom, topLeft, others, cornerTouches: true)
+        XCTAssertEqual(horizontal.far, [3, 4])
+        XCTAssertEqual(horizontal.allies, [2])
+        // A single edge keeps the old, narrower group.
+        XCTAssertEqual(group(.right, topLeft, others).far, [2])
+        XCTAssertTrue(group(.right, topLeft, others).allies.isEmpty)
+    }
+
+    /// Dragging the four-tile junction by both deltas leaves a clean 2 × 2:
+    /// no overlaps and every seam still one gap. Before this, the primary
+    /// grew over the diagonal tile.
+    func testFourTileCornerDragKeepsTheWholeCrossTogether() {
+        let others = [Tile(id: 2, frame: topRight), Tile(id: 3, frame: bottomLeft),
+                      Tile(id: 4, frame: bottomRight)]
+        var frames: [CGWindowID: CGRect] = [1: topLeft, 2: topRight, 3: bottomLeft, 4: bottomRight]
+        let deltas: [Edge: CGFloat] = [.right: 100, .bottom: 50]
+        for (edge, delta) in deltas {
+            let g = ResizeGeometry.lineGroup(edge: edge, primary: topLeft, others: others,
+                                             gap: 8, includeCornerTouches: true)
+            frames[1] = ResizeGeometry.adjustedFrame(frames[1]!, edge: edge, delta: delta, primary: true)
+            for id in g.far {
+                frames[id] = ResizeGeometry.adjustedFrame(frames[id]!, edge: edge, delta: delta, primary: false)
+            }
+            for id in g.allies {
+                frames[id] = ResizeGeometry.adjustedFrame(frames[id]!, edge: edge, delta: delta, primary: true)
+            }
+        }
+        for (a, fa) in frames {
+            for (b, fb) in frames where a < b {
+                XCTAssertFalse(fa.intersects(fb.insetBy(dx: 0.5, dy: 0.5)), "tile \(a) overlaps tile \(b)")
+            }
+        }
+        // The junction moved by both deltas, and the whole cross followed it.
+        XCTAssertEqual(frames[4]!.minX, topLeft.maxX + 8 + 100)
+        XCTAssertEqual(frames[4]!.minY, topLeft.maxY + 8 + 50)
+        XCTAssertEqual(frames[2]!.minX, topLeft.maxX + 8 + 100)   // top-right followed the vertical line
+        XCTAssertEqual(frames[2]!.maxY, topLeft.maxY + 50)        // and the horizontal one
+        XCTAssertEqual(frames[3]!.maxX, topLeft.maxX + 100)       // bottom-left followed both too
+        XCTAssertEqual(frames[3]!.minY, topLeft.maxY + 8 + 50)
+    }
+
+    func testClampPositionPullsAWindowBackInsideTheScreen() {
+        let visible = CGRect(x: 0, y: 38, width: 1710, height: 1074)
+        // An app that refused the width keeps the origin chosen for it.
+        let over = CGRect(x: 1330, y: 42, width: 548, height: 1066)
+        assertRect(ResizeGeometry.clampPosition(of: over, into: visible),
+                   CGRect(x: 1162, y: 42, width: 548, height: 1066))
+        let inside = CGRect(x: 4, y: 42, width: 500, height: 500)
+        XCTAssertEqual(ResizeGeometry.clampPosition(of: inside, into: visible), inside)
+        // Larger than the screen: aligned to its origin, size kept.
+        let huge = CGRect(x: 100, y: 100, width: 2000, height: 2000)
+        XCTAssertEqual(ResizeGeometry.clampPosition(of: huge, into: visible),
+                       CGRect(x: 0, y: 38, width: 2000, height: 2000))
     }
 
     func testAlliesTightenTheClamp() {
