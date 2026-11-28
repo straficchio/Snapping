@@ -187,15 +187,19 @@ enum ResizeGeometry {
         var allies: [CGWindowID] = []
         var far = neighbors(across: edge, of: primary, among: others, gap: gap,
                             includeCornerTouches: includeCornerTouches)
+        var seen = Set(far)
         var queue = far.map { (id: $0, isNear: false) }
-        while !queue.isEmpty {
-            let (id, isNear) = queue.removeFirst()
+        var head = 0
+        while head < queue.count {
+            let (id, isNear) = queue[head]
+            head += 1
             guard let frame = frames[id] else { continue }
-            let pool = others.filter { !allies.contains($0.id) && !far.contains($0.id) }
+            let pool = others.filter { !seen.contains($0.id) }
             let found = neighbors(across: isNear ? edge : edge.opposite, of: frame, among: pool,
                                   gap: gap, minOverlap: 1,
                                   includeCornerTouches: includeCornerTouches)
             for other in found {
+                seen.insert(other)
                 if isNear { far.append(other) } else { allies.append(other) }
                 queue.append((other, !isNear))
             }

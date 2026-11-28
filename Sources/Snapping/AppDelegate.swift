@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
         settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
+        settingsWindow.marksChanged = { [weak self] in self?.processor.refreshWindowMarks() }
         settingsWindow.recordingChanged = { [weak self] recording in
             guard let self else { return }
             let wasRecording = recordingCount > 0
@@ -138,7 +139,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Common modes: the tap keeps running while a menu or an alert is open,
         // so this check has to as well.
+        permissionTimer.tolerance = 1.0
         RunLoop.main.add(permissionTimer, forMode: .common)
+
+        // React immediately when Accessibility trust changes in System Settings.
+        DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.accessibility.api"),
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            guard let self else { return }
+            if !AXIsProcessTrusted(), self.processor.isRunning {
+                snapLog("Accessibility permission revoked, stopping event tap")
+                self.processor.stop()
+            } else if AXIsProcessTrusted(), self.settings.snappingEnabled, !self.processor.isRunning {
+                if self.processor.start() {
+                    snapLog("Accessibility granted, starting event tap")
+                    DispatchQueue.main.async { self.processor.adoptWindowsOnZones() }
+                }
+            }
+        }
 
         // Displays come and go, mirror, or change resolution: zones, screen
         // IDs and overlays are all per display and must follow.
@@ -156,6 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil, queue: .main
         ) { [weak self] _ in
             self?.processor.activeSpaceChanged()
+        }
+
+        // App switches (e.g. ⌘Tab) can cover or uncover tiled/centered windows.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.processor.refreshWindowMarks()
         }
     }
 
@@ -184,7 +211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let trusted = AXIsProcessTrusted()
         if trusted {
-            let view = SnappingActiveMenuItemView(frame: NSRect(x: 0, y: 0, width: 380, height: 22))
+            let view = SnappingActiveMenuItemView()
+            view.frame = NSRect(origin: .zero, size: view.intrinsicContentSize)
             view.checked = settings.snappingEnabled
             view.modifierSymbols = settings.modifier.symbols
             view.onToggle = { [weak self] in self?.toggleSnapping() }
@@ -212,9 +240,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsItem.target = self
         menu.addItem(settingsItem)
 
-        let tilingItem = NSMenuItem(title: "Check macOS Tiling Settings…", action: #selector(checkTilingSettings), keyEquivalent: "")
-        tilingItem.target = self
-        menu.addItem(tilingItem)
+        if #available(macOS 15, *) {
+            let tilingItem = NSMenuItem(title: "Check macOS Tiling Settings…", action: #selector(checkTilingSettings), keyEquivalent: "")
+            tilingItem.target = self
+            menu.addItem(tilingItem)
+        }
 
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Snapping", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -223,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Menu item that shows its global shortcut next to the title.
     private func actionItem(title: String, action: Selector, shortcut: Shortcut?) -> NSMenuItem {
-        let key = shortcut.map { String($0.display.prefix(1)).lowercased() } ?? ""
+        let key = shortcut.flatMap { $0.display.count == 1 ? $0.display.lowercased() : nil } ?? ""
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
         if let shortcut { item.keyEquivalentModifierMask = shortcut.modifierFlags }

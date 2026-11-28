@@ -75,6 +75,33 @@ final class SnapLayout {
         }
     }
 
+    /// Replace the whole registry, e.g. with the layout of a Space that was
+    /// left and is entered again.
+    func replaceAll(_ newEntries: [CGWindowID: SnapEntry]) {
+        entries = newEntries
+    }
+
+    /// Entries worth restoring on a Space being entered again: the window must
+    /// still be there and still where the tile was. The frames are brought up
+    /// to date with the window server. A window that moved materially while
+    /// the Space was away is no longer that tile and is left out.
+    static func restorable(_ saved: [CGWindowID: SnapEntry],
+                           liveFrames: [CGWindowID: CGRect],
+                           tolerance: CGFloat = 2) -> [CGWindowID: SnapEntry] {
+        var restored: [CGWindowID: SnapEntry] = [:]
+        for (id, entry) in saved {
+            guard let live = liveFrames[id] else { continue }
+            guard abs(live.minX - entry.frame.minX) <= tolerance,
+                  abs(live.minY - entry.frame.minY) <= tolerance,
+                  abs(live.width - entry.frame.width) <= tolerance,
+                  abs(live.height - entry.frame.height) <= tolerance else { continue }
+            var updated = entry
+            updated.frame = live
+            restored[id] = updated
+        }
+        return restored
+    }
+
     /// Re-resolve which display each tile is on. Displays come and go, and a
     /// window can end up on another one without being moved by us.
     func resolveScreens() {

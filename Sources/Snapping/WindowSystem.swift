@@ -35,6 +35,17 @@ struct WindowSnapshot {
         return ownWindows.contains { $0.inFront <= hit && $0.frame.contains(point) }
     }
 
+    /// True when any visible window (including our own) in front of `windowID`
+    /// overlaps `rect`, or when `windowID` is not on screen.
+    func isCovered(_ rect: CGRect, windowID: CGWindowID) -> Bool {
+        guard let index = windows.firstIndex(where: { $0.windowID == windowID }) else { return true }
+        let probe = rect.insetBy(dx: 1, dy: 1)
+        if windows[..<index].contains(where: { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.intersects(probe) }) {
+            return true
+        }
+        return ownWindows.contains { $0.inFront <= index && $0.frame.intersects(probe) }
+    }
+
     private func hitIndex(at point: CGPoint) -> Int? {
         windows.firstIndex { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.contains(point) }
     }
@@ -54,6 +65,7 @@ final class WindowSystem {
     }
 
     private var axCache: [CGWindowID: AXUIElement] = [:]
+    private var prohibitedPIDs: [pid_t: Bool] = [:]
     private let ownPID = ProcessInfo.processInfo.processIdentifier
 
     init() {
@@ -87,7 +99,7 @@ final class WindowSystem {
         var windows: [WindowInfo] = []
         var liveIDs: Set<CGWindowID> = []
         var ownWindows: [(inFront: Int, frame: CGRect)] = []
-        var prohibited: [pid_t: Bool] = [:]
+        var seenPIDs: Set<pid_t> = []
         for info in raw {
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t else { continue }
             if pid == ownPID {
@@ -102,9 +114,10 @@ final class WindowSystem {
                   !Self.excludedOwners.contains(owner),
                   let wid = info[kCGWindowNumber as String] as? CGWindowID
             else { continue }
-            let isProhibited = prohibited[pid] ?? {
+            seenPIDs.insert(pid)
+            let isProhibited = prohibitedPIDs[pid] ?? {
                 let value = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .prohibited
-                prohibited[pid] = value
+                prohibitedPIDs[pid] = value
                 return value
             }()
             guard !isProhibited else { continue }
@@ -119,7 +132,16 @@ final class WindowSystem {
                 alpha: info[kCGWindowAlpha as String] as? Double ?? 1
             ))
         }
+        if prohibitedPIDs.count > seenPIDs.count {
+            prohibitedPIDs = prohibitedPIDs.filter { seenPIDs.contains($0.key) }
+        }
         return WindowSnapshot(windows: windows, liveIDs: liveIDs, ownWindows: ownWindows)
+    }
+
+    /// Every existing window ID across all Spaces (not limited to on-screen).
+    func allWindowIDs() -> Set<CGWindowID> {
+        let raw = (CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        return Set(raw.compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
     }
 
     /// Current bounds of one window as the window server reports them, without

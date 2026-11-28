@@ -1,11 +1,11 @@
 import Foundation
 
 /// Debug log → ~/Library/Logs/Snapping.log. Off unless the user enables
-/// "Write Debug Log" in Settings: the log records clicks and window moves,
+/// "Enable logging" in Settings: the log records clicks and window moves,
 /// so it is only written while someone is diagnosing a problem.
-func snapLog(_ message: String) {
+func snapLog(_ message: @autoclosure () -> String) {
     guard Settings.shared.debugLogging else { return }
-    LogFile.shared.write("\(Date()) \(message)\n")
+    LogFile.shared.write("\(Date()) \(message())\n")
 }
 
 /// Appends through one descriptor kept open, because this is called from the
@@ -18,6 +18,7 @@ final class LogFile {
     private let path: String
     private let maxBytes: off_t
     private let echoToStderr: Bool
+    private let lock = NSLock()
     private var fd: Int32 = -1
     private var size: off_t = 0
     private var retryAfter: TimeInterval = 0
@@ -39,6 +40,8 @@ final class LogFile {
     deinit { closeFile() }
 
     func write(_ line: String) {
+        lock.lock()
+        defer { lock.unlock() }
         let bytes = Array(line.utf8)
         if echoToStderr, stderrIsSafe { _ = Darwin.write(STDERR_FILENO, bytes, bytes.count) }
         guard openIfNeeded() else { return }

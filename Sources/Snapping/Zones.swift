@@ -87,7 +87,7 @@ enum Zones {
 
         // 2. Hovering a tiled region: edge band → split it; interior → swap
         //    (dragged window tiled) or takeover (dragged window free).
-        for entry in layout.entries(on: screenID) where entry.windowID != draggedID {
+        for entry in layout.entries(on: screenID).sorted(by: { $0.windowID < $1.windowID }) where entry.windowID != draggedID {
             let f = entry.frame
             guard f.contains(mouse), f.width > 0, f.height > 0 else { continue }
             let distances: [(SnapCandidate.Kind, CGFloat)] = [
@@ -102,25 +102,32 @@ enum Zones {
                 let halfH = (f.height - g) / 2
                 let child: CGRect
                 let complement: CGRect
+                let canSplit: Bool
                 switch kind {
                 case .split(.left):
+                    canSplit = halfW >= settings.minWindowWidth
                     child = CGRect(x: f.minX, y: f.minY, width: halfW, height: f.height)
                     complement = CGRect(x: f.minX + halfW + g, y: f.minY, width: halfW, height: f.height)
                 case .split(.right):
+                    canSplit = halfW >= settings.minWindowWidth
                     child = CGRect(x: f.minX + halfW + g, y: f.minY, width: halfW, height: f.height)
                     complement = CGRect(x: f.minX, y: f.minY, width: halfW, height: f.height)
                 case .split(.top):
+                    canSplit = halfH >= settings.minWindowHeight
                     child = CGRect(x: f.minX, y: f.minY, width: f.width, height: halfH)
                     complement = CGRect(x: f.minX, y: f.minY + halfH + g, width: f.width, height: halfH)
                 case .split(.bottom):
+                    canSplit = halfH >= settings.minWindowHeight
                     child = CGRect(x: f.minX, y: f.minY + halfH + g, width: f.width, height: halfH)
                     complement = CGRect(x: f.minX, y: f.minY, width: f.width, height: halfH)
                 default:
                     continue
                 }
-                return SnapCandidate(kind: kind, frame: child, neighborID: entry.windowID, neighborFrame: complement)
+                if canSplit {
+                    return SnapCandidate(kind: kind, frame: child, neighborID: entry.windowID, neighborFrame: complement)
+                }
             }
-            // Interior of a tiled region.
+            // Interior of a tiled region (or too small to split further).
             let kind: SnapCandidate.Kind = draggedTiled ? .swap(entry.windowID) : .takeover(entry.windowID)
             return SnapCandidate(kind: kind, frame: f, neighborID: entry.windowID, neighborFrame: nil)
         }
@@ -136,12 +143,9 @@ enum Zones {
 
         // 2c. Ad-hoc void zone: exactly fills the uncovered space beside a
         //     tiled window when the fixed grid cannot be used there.
-        if let gapZone = voidCandidate(at: mouse, screenID: screenID, layout: layout,
-                                       visible: visible, excluding: draggedID,
-                                       settings: settings) {
-            return gapZone
-        }
-        return gridCand
+        return voidCandidate(at: mouse, screenID: screenID, layout: layout,
+                             visible: visible, excluding: draggedID,
+                             settings: settings)
     }
 
     private static func overlapsTiled(_ frame: CGRect, screenID: CGDirectDisplayID,
@@ -299,7 +303,8 @@ enum Zones {
                 }
             }
         }
-        return rects
+        // Keep only maximal voids so overlapping sub-rectangles are not duplicated.
+        return rects.filter { r in !rects.contains { $0 != r && $0.contains(r) } }
     }
 
     private static func gridCandidate(at mouse: CGPoint, visible: CGRect, settings: Settings) -> SnapCandidate? {

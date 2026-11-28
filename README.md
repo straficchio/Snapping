@@ -4,7 +4,7 @@ A macOS window-snapping and layout-management app. Hold a modifier of your
 choice while dragging any window: a translucent preview shows the region the
 window will snap to, updating live as you drag. Release to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.4.
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.5.
 
 ## Mechanics
 
@@ -26,25 +26,26 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.4.
   edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
   cursor in the top/bottom 35% picks top/bottom half, middle gives full height.
   Same position always gives the same zone.
-- **Menu bar / top 50 pt** → fill screen (not native fullscreen).
+- **Menu bar / top 50 pt below the menu bar** → fill screen (not native fullscreen).
 - **Hover an already-snapped window's edge band** → split its region in two
   (quarters); the neighbor takes the complement.
 - **Gaps**: full gap at screen edges; each window leaves half a gap at shared
   internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
-- **Window markers** (on by default): a 2 pt dot in the window frame's own
-  colour at the top-left corner of every tiled window, set slightly outside the
-  rounded frame so it reads as part of it, and a 2 pt outline in the same
-  colour around a centered window, set 2 pt clear of it and following the
-  system's rounded corners.
+- **Window markers** (on by default): a 4 pt (2 pt radius) dot in the system
+  window-background colour at the top-left corner of every tiled window, set
+  slightly outside the rounded frame so it reads as part of it, and a 2 pt
+  outline in the same colour around a centered window, set 2 pt clear of it and
+  following the system's rounded corners.
   Windows covered by another window get no mark. A window loses its mark only
   while it is actually being moved or resized; the others keep theirs.
 - **Adoption** (on by default): windows that are already sitting on a zone
   when Snapping starts — grid zones or the fill-screen target, within the
   adoption margin (default 4 pt) — are treated as tiled and aligned exactly to
-  that zone. Each Space is adopted as you switch to it: the Space left behind
-  is forgotten, so invisible tiles never block zones, and returning to a Space
-  picks its layout up again. The pre-adoption frame is kept, so dragging a
-  window away restores its size if that option is on. Dialogs, sheets,
+  that zone. Tiles and centered windows are remembered per window, so leaving a
+  Space and coming back restores a layout that was adjusted off the stock grid;
+  only windows never managed are adopted from the zones on arrival. The
+  pre-adoption frame is kept, so dragging a window away restores its size if
+  that option is on. Dialogs, sheets,
   floating panels and native full-screen windows are never adopted.
 
 ### Window interactions (modifier held)
@@ -117,17 +118,39 @@ bundle is assembled beside the target and swapped in only once it is complete,
 so a failed build never leaves a half-written app, and it is signed with the
 hardened runtime.
 
+## Release and integration branches
+
+`main` only ever contains released code. Work happens on an **integration
+branch**:
+
+1. **Start the next cycle.** After a release and its cleanup, create the next
+   integration branch from `main`, one minor version above the release (`1.5`
+   after `v1.4`), check it out locally and bump the version on it.
+2. **Work there.** Fixes, additions and features all go on that branch. Push it
+   to `origin` when asked; `main` is not touched.
+3. **Release.** When the cycle is done, squash the integration branch's commits
+   into one commit on `main` (`git merge --squash`), tag the result `vX.Y`, and
+   publish the GitHub release built by CI.
+4. **Clean up.** Delete the integration branch locally and on `origin`, then
+   start the next branch from the new `main`.
+
+The version on the integration branch is the version that will be released:
+`CFBundleShortVersionString` and `CFBundleVersion` in `Scripts/make_app.sh`, the
+fallback in `AppInfo.swift`, and the version line in this README.
+
 ## Menu and settings
 
 The menu bar item contains:
 
 - **Snapping Active** (checkbox) — unchecking temporarily disables snapping.
-  With no accessibility permission the item becomes a "Grant Permission" action.
+  With no accessibility permission the item becomes an
+  "Accessibility Permission Required — Click to Grant" action.
 - **Snap All Windows to Nearest Zone** — shows its global shortcut (default
   ⌃⌥⇧⌘S).
 - **Bring to Center** — shows its global shortcut (default ⌃⌥⇧⌘T).
 - **Settings…** (⌘,) — opens the settings window, always centered on screen.
-- **Check macOS Tiling Settings…**: runs the check described below on demand.
+- **Check macOS Tiling Settings…** (macOS 15+) — runs the check described below
+  on demand.
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,

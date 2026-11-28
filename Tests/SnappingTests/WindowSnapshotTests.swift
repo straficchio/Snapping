@@ -53,4 +53,18 @@ final class WindowSnapshotTests: XCTestCase {
         XCTAssertFalse(snapshot.windows.contains { $0.pid == own })
         XCTAssertTrue(snapshot.windows.allSatisfy { snapshot.liveIDs.contains($0.windowID) })
     }
+
+    func testIsCoveredDetectsForegroundAndOwnWindows() {
+        let own = CGRect(x: 250, y: 150, width: 100, height: 100)
+        // Window 1 in front overlaps window 2; window 1 itself is uncovered.
+        let s1 = WindowSnapshot(windows: [info(1, front), info(2, back)], liveIDs: [1, 2], ownWindows: [])
+        XCTAssertFalse(s1.isCovered(front, windowID: 1))
+        XCTAssertTrue(s1.isCovered(back, windowID: 2))
+        // Transparent foreground window does not cover window 2.
+        let s2 = WindowSnapshot(windows: [info(1, front, alpha: 0.01), info(2, back)], liveIDs: [1, 2], ownWindows: [])
+        XCTAssertFalse(s2.isCovered(back, windowID: 2))
+        // Own window in front covers window 1.
+        let s3 = WindowSnapshot(windows: [info(1, front)], liveIDs: [1], ownWindows: [(0, own)])
+        XCTAssertTrue(s3.isCovered(front, windowID: 1))
+    }
 }

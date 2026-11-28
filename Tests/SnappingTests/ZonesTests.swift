@@ -349,4 +349,37 @@ final class ZoneCandidateTests: XCTestCase {
                                          height: fx.work.height))
         XCTAssertGreaterThan(dragged[0].width, both[0].width)
     }
+
+    func testGapSeamDoesNotFallbackToOverlappingGridZone() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let tile = fx.zone(width: 2, side: 0, height: 0)   // left two thirds
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, tile))
+        // Cursor inside the gap seam between the left 2/3 tile and the void.
+        let seamPoint = CGPoint(x: tile.maxX + fx.gap / 2, y: tile.midY)
+        XCTAssertNil(candidate(fx, at: seamPoint, layout: layout))
+    }
+
+    func testSplitRespectsMinimumWindowSize() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let narrow = CGRect(x: fx.work.minX, y: fx.work.minY, width: 300, height: fx.work.height)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, narrow))
+        let edgePoint = CGPoint(x: narrow.minX + 10, y: narrow.midY)
+        // Splitting 300 pt wide would be < 200 pt minWindowWidth -> falls back to takeover.
+        XCTAssertEqual(candidate(fx, at: edgePoint, layout: layout)?.kind, .takeover(100))
+    }
+
+    func testVoidsAreMaximal() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, fx.zone(width: 0, side: 0, height: 1)))   // top-left third
+        layout.register(fx.tile(101, fx.zone(width: 0, side: 1, height: 2)))   // bottom-right third
+        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: settings)
+        for a in voids {
+            for b in voids where a != b {
+                XCTAssertFalse(b.contains(a), "void \(a) should not be contained in \(b)")
+            }
+        }
+    }
 }

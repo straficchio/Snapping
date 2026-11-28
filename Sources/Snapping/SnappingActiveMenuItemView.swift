@@ -9,7 +9,9 @@ final class SnappingActiveMenuItemView: NSView {
     var onToggle: (() -> Void)?
 
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: 330, height: 22) }
+    // Width of the standard menu row: wide enough for the longest title and
+    // the shortcut column, so the hint aligns with the other key equivalents.
+    override var intrinsicContentSize: NSSize { NSSize(width: 380, height: 22) }
 
     override func draw(_ dirtyRect: NSRect) {
         let highlighted = enclosingMenuItem?.isHighlighted ?? false

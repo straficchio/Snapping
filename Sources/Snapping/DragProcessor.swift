@@ -46,6 +46,12 @@ final class DragProcessor {
     private let settings = Settings.shared
     private let windows = WindowSystem()
     private let layout = SnapLayout()
+    /// Tiles and centered frames remembered per window, across Spaces. Keyed
+    /// by window ID rather than Space ID: macOS renumbers Spaces when they are
+    /// added or reordered, but a window keeps its identifier while it exists.
+    private var knownTiles: [CGWindowID: SnapEntry] = [:]
+    /// One restore per burst of Space notifications.
+    private var spaceSettleGeneration = 0
     private let hud = PreviewHUD()
     private let zoneMap = ZoneMapOverlay()
     private let tilingMarks = TilingIndicator()
@@ -85,6 +91,8 @@ final class DragProcessor {
     private var resizeFlush: Timer?
     /// A drag event with the modifier came before the window had moved.
     private var previewWithheld = false
+    /// Throttle `liveFrame` IPC during `.body` drags (e.g. text selection in a tile).
+    private var lastDisplacementCheck: TimeInterval = 0
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -131,31 +139,80 @@ final class DragProcessor {
         let snapshot = windows.snapshot()
         layout.prune(liveIDs: snapshot.liveIDs)
         windows.pruneCache(liveIDs: snapshot.liveIDs)
+        pruneKnownTiles()
         layout.refreshFrames { self.windows.liveFrame(of: $0) }
         layout.resolveScreens()
         snapLog("displays changed: \(NSScreen.screens.count) display(s), \(layout.entries.count) tile(s) kept")
         refreshWindowMarks()
     }
 
-    /// The active Space changed. Windows of the Space left behind are out of
-    /// reach and must not keep blocking zones here, and a press in flight
-    /// belongs to the old Space. Once the switch has settled, take stock of
-    /// this Space and adopt the windows already on a zone: every Space then
-    /// behaves like the one the app started in.
+    /// The active Space changed. Tiles are remembered per window, not per
+    /// Space: macOS renumbers Spaces when they are added or reordered, but a
+    /// window keeps its identifier while it exists. Every notification merges
+    /// the current layout into that memory and, once the switch settles,
+    /// restores whatever reappeared where it was left. Tiles adjusted off the
+    /// stock grid therefore survive a round trip.
     func activeSpaceChanged() {
         abandonPress()
         hud.hide()
         zoneMap.hide()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-            guard let self else { return }
-            let snapshot = self.windows.snapshot()
-            self.layout.prune(liveIDs: snapshot.liveIDs)
-            self.windows.pruneCache(liveIDs: snapshot.liveIDs)
-            self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
-            self.layout.resolveScreens()
-            snapLog("space changed: \(self.layout.entries.count) tile(s) kept")
-            self.adoptWindowsOnZones()
-            self.refreshWindowMarks()
+        for (id, entry) in layout.entries {
+            knownTiles[id] = entry
+        }
+        // Clear at once: anything that happens during the switch must not use
+        // the Space being left.
+        layout.replaceAll([:])
+        tilingMarks.hide()
+        centeredBorder.hide()
+        // Launch and some switches post several notifications. One restore at
+        // the end of the burst is enough.
+        spaceSettleGeneration += 1
+        let generation = spaceSettleGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, generation == self.spaceSettleGeneration else { return }
+            self.settleSpace()
+        }
+    }
+
+    /// After the switch animation: put back every remembered tile whose window
+    /// is on this Space and still where the tile was, then let adoption pick
+    /// up any window that is on a zone but was never managed.
+    private func settleSpace() {
+        let snapshot = windows.snapshot()
+        windows.pruneCache(liveIDs: snapshot.liveIDs)
+        pruneKnownTiles()
+        var candidates: [CGWindowID: SnapEntry] = [:]
+        var liveFrames: [CGWindowID: CGRect] = [:]
+        for info in snapshot.windows {
+            liveFrames[info.windowID] = info.frame
+            if let saved = knownTiles[info.windowID], saved.pid == info.pid {
+                candidates[info.windowID] = saved
+            }
+        }
+        let restored = SnapLayout.restorable(candidates, liveFrames: liveFrames)
+        layout.replaceAll(restored)
+        layout.resolveScreens()
+        snapLog("space entered: restored \(restored.count) remembered tile(s)")
+        adoptWindowsOnZones()
+        layout.refreshFrames { self.windows.liveFrame(of: $0) }
+        layout.resolveScreens()
+        refreshWindowMarks()
+    }
+
+    /// Drop a window from the layout and from the remembered tiles: it was
+    /// detached, replaced or could not be tiled, so it must not come back as
+    /// a tile the next time its Space is entered.
+    private func forget(_ id: CGWindowID) {
+        knownTiles.removeValue(forKey: id)
+        layout.remove(id)
+    }
+
+    /// Drop windows that no longer exist on any Space so `knownTiles` stays bounded.
+    private func pruneKnownTiles() {
+        guard !knownTiles.isEmpty else { return }
+        let existing = windows.allWindowIDs()
+        for id in knownTiles.keys where !existing.contains(id) {
+            knownTiles.removeValue(forKey: id)
         }
     }
 
@@ -178,7 +235,7 @@ final class DragProcessor {
     /// one, where they are visible on this Space. Windows whose frames are in
     /// flux during a drag or resize lose their mark; the others keep theirs.
     /// A window covered by another gets no mark either.
-    private func refreshWindowMarks() {
+    func refreshWindowMarks() {
         guard settings.snappingEnabled, settings.markTiledWindows else {
             tilingMarks.hide()
             centeredBorder.hide()
@@ -220,9 +277,7 @@ final class DragProcessor {
         var borders: [(id: CGWindowID, frame: CGRect)] = []
         borders.reserveCapacity(centered.count)
         for entry in centered {
-            let point = CGPoint(x: entry.frame.midX, y: entry.frame.midY)
-            guard !snapshot.isCoveredByOwnWindow(point),
-                  snapshot.window(at: point)?.windowID == entry.windowID else { continue }
+            guard !snapshot.isCovered(entry.frame, windowID: entry.windowID) else { continue }
             borders.append((entry.windowID, entry.frame))
         }
         tilingMarks.show(marks)
@@ -293,15 +348,21 @@ final class DragProcessor {
         // A tile dragged away is out of reach of later events: forget its place.
         if case .body = mode, let target, layout.entries[target.windowID] != nil,
            let (moved, resized) = displacement(of: target), moved || resized {
-            layout.remove(target.windowID)
+            forget(target.windowID)
         }
         resetDrag()
     }
 
     /// Commands are ignored while the mouse button is down: they would act on
-    /// windows the press in progress is still using.
+    /// windows the press in progress is still using. If a system gesture ate
+    /// the mouse-up and the button is physically up, self-heal immediately.
     private func commandsAllowed(_ name: String) -> Bool {
         if case .idle = mode { return true }
+        if !CGEventSource.buttonState(.hidSystemState, button: .left) {
+            snapLog("\(name): button is up, clearing stale press state")
+            abandonPress()
+            return true
+        }
         snapLog("\(name): ignored, a press is in progress")
         return false
     }
@@ -368,6 +429,7 @@ final class DragProcessor {
         restoredThisDrag = false
         windowDragged = false
         previewWithheld = false
+        lastDisplacementCheck = 0
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
@@ -589,26 +651,34 @@ final class DragProcessor {
             // its side follows the nearest landing-zone edge when close.
             if let primary = startFrames[target.windowID] {
                 let zones = Zones.gridZones(work: work, gap: settings.gap)
+                var magnetSnapped: Set<Edge> = []
                 for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
                     let proposed = ResizeGeometry.coordinate(primary, edge) + (deltas[edge] ?? 0)
                     guard let nearest = ResizeGeometry.magnetLine(
                         edge: edge, proposed: proposed, zones: zones, tolerance: settings.snapTolerance
                     ) else { continue }
+                    magnetSnapped.insert(edge)
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                       neighbors: neighborsByEdge[edge] ?? [],
                                                       work: work,
                                                       raw: (nearest - ResizeGeometry.coordinate(primary, edge)).rounded())
                 }
 
-                // Highlight the empty zone this edge will expand into on release.
-                // Only one edge expands, and only when dragged outward past it.
+                // Highlight the empty zone this edge will expand into on release,
+                // unless the edge is snapped to an interior magnet line.
+                // On a corner drag, pick the edge with the greatest outward travel.
                 expansion = nil
-                for edge in edges {
+                var bestTravel: CGFloat = 0
+                for edge in edges where !magnetSnapped.contains(edge) {
                     guard let void = emptyTargets[edge],
                           ResizeGeometry.isCursorOnEmptySide(edge, of: primary, at: location),
                           ResizeGeometry.movedOutward(edge, from: startMouse, to: location,
                                                       by: dragStartDistance) else { continue }
-                    expansion = (edge, void)
+                    let travel = abs(edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y)
+                    if travel > bestTravel {
+                        bestTravel = travel
+                        expansion = (edge, void)
+                    }
                 }
                 if let expansion {
                     hud.show(frame: expansion.void, belowWindowID: target.windowID, animated: true)
@@ -665,7 +735,7 @@ final class DragProcessor {
                 refreshWindowMarks()
             }
             if settings.modifier.isHeld(in: flags) {
-                noteIfDragged(target)
+                noteIfDragged(target, throttled: true)
                 // No preview for a drag inside the window (a file, a selection).
                 guard windowDragged else {
                     previewWithheld = true
@@ -694,7 +764,7 @@ final class DragProcessor {
                 previewWithheld = false
                 clearCandidate()
                 zoneMap.hide()
-                detachIfMoved(target, at: location)
+                detachIfMoved(target, at: location, throttled: true)
             }
             return false
 
@@ -711,16 +781,16 @@ final class DragProcessor {
     /// become free at the current frame. Only a window that has really moved
     /// counts: a drag inside its content, or on something above it, does not.
     /// A window resized natively leaves the layout and keeps its new size.
-    private func detachIfMoved(_ target: WindowInfo, at location: CGPoint) {
+    private func detachIfMoved(_ target: WindowInfo, at location: CGPoint, throttled: Bool = false) {
         guard !restoredThisDrag, layout.entries[target.windowID] != nil,
-              let (moved, resized) = displacement(of: target) else { return }
+              let (moved, resized) = displacement(of: target, throttled: throttled) else { return }
         guard resized || moved else { return }
         windowDragged = true
         detachedEntry = layout.entries[target.windowID]
         if settings.restoreOnUnsnap, !resized {
             restoreOriginalFrame(at: location)
         } else {
-            layout.remove(target.windowID)
+            forget(target.windowID)
         }
         restoredThisDrag = true
         refreshWindowMarks()
@@ -728,7 +798,12 @@ final class DragProcessor {
 
     /// Whether the window has left the frame it had at mouse down, by the
     /// window server's account. Nil when the server does not list it.
-    private func displacement(of target: WindowInfo) -> (moved: Bool, resized: Bool)? {
+    private func displacement(of target: WindowInfo, throttled: Bool = false) -> (moved: Bool, resized: Bool)? {
+        if throttled {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastDisplacementCheck >= 0.03 else { return nil }
+            lastDisplacementCheck = now
+        }
         guard let live = windows.liveFrame(of: target.windowID) else { return nil }
         let start = target.frame
         let tolerance: CGFloat = 1
@@ -740,8 +815,8 @@ final class DragProcessor {
     /// A window can be dragged and still end where it started (pushed against
     /// the menu bar, or moved away and back), so one look at mouse up is not
     /// enough: remember any displacement seen during the press.
-    private func noteIfDragged(_ target: WindowInfo) {
-        guard !windowDragged, let (moved, resized) = displacement(of: target) else { return }
+    private func noteIfDragged(_ target: WindowInfo, throttled: Bool = false) {
+        guard !windowDragged, let (moved, resized) = displacement(of: target, throttled: throttled) else { return }
         windowDragged = moved || resized
         if windowDragged { refreshWindowMarks() }
     }
@@ -801,12 +876,12 @@ final class DragProcessor {
                     applyFrame(id: target.windowID, frame: frame)
                 }
             }
-            settleMissedFrames()
+            settleMissedFrames(clamping: Array(startFrames.keys))
             Haptics.levelChange()
             resetDrag()
             return true
         case .centerResize, .zoneEdgeResize:
-            settleMissedFrames()
+            settleMissedFrames(clamping: target.map { [$0.windowID] } ?? [])
             Haptics.levelChange()
             resetDrag()
             return true
@@ -875,6 +950,13 @@ final class DragProcessor {
             if result != .unresponsive, let element {
                 committed = observedFrame(of: element, requested: candidate.frame)
             }
+            // Do not register a window that refused to move or resize at all.
+            if result == .refused,
+               ZoneAdoption.edgeDistance(committed, target.frame) <= 1,
+               ZoneAdoption.edgeDistance(committed, candidate.frame) > 1 {
+                snapLog("commit refused and unchanged #\(target.windowID)")
+                break
+            }
             if let neighborID = candidate.neighborID,
                let neighborFrame = candidate.neighborFrame,
                let entry = layout.entries[neighborID],
@@ -884,7 +966,7 @@ final class DragProcessor {
                     layout.updateFrame(neighborID,
                                        frame: observedFrame(of: neighborAX, requested: neighborFrame))
                 } else {
-                    layout.remove(neighborID)
+                    forget(neighborID)
                 }
             }
             let original = layout.entries[target.windowID]?.originalFrame
@@ -934,12 +1016,17 @@ final class DragProcessor {
         // place, and the window now in the centre is the one that should be
         // on top.
         let targetWasCentered = layout.entries[target.windowID]?.placement == .centered
+        let targetOriginal = layout.entries[target.windowID]?.originalFrame
+            ?? detachedEntry?.originalFrame ?? target.frame
         windows.setFrame(bAX, to: target.frame)
-        layout.remove(otherID)
+        // The tile that lands in the centre becomes free there. Registering it
+        // as centered would make un-centring move it back onto its old tile,
+        // which the dragged window now occupies; only its z-order changes.
+        forget(otherID)
         windows.setFrame(ax, to: b.frame)
         layout.register(SnapEntry(pid: target.pid, windowID: target.windowID,
                                   frame: observedFrame(of: ax, requested: b.frame),
-                                  originalFrame: detachedEntry?.originalFrame ?? target.frame,
+                                  originalFrame: targetOriginal,
                                   screenID: b.screenID))
         if targetWasCentered {
             windows.bringToFront(pid: b.pid, windowID: otherID)
@@ -999,16 +1086,16 @@ final class DragProcessor {
         if entry.centeredFromTiled, let tiled = entry.centeredFrom {
             windows.setFrame(ax, to: tiled)
             var restored = entry
-            restored.frame = tiled
+            restored.frame = observedFrame(of: ax, requested: tiled)
             restored.placement = .tiled
             restored.centeredFrom = nil
             restored.centeredFromTiled = false
             layout.register(restored)
-            snapLog("un-centered #\(entry.windowID) back to tile \(tiled)")
+            snapLog("un-centered #\(entry.windowID) back to tile \(restored.frame)")
         } else {
             let frame = entry.centeredFrom ?? entry.originalFrame
             windows.setFrame(ax, to: frame)
-            layout.remove(entry.windowID)
+            forget(entry.windowID)
             snapLog("restored free #\(entry.windowID) at \(frame)")
         }
         windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
@@ -1052,6 +1139,12 @@ final class DragProcessor {
                 continue
             }
             let actual = observedFrame(of: ax, requested: frame)
+            if result == .refused,
+               ZoneAdoption.edgeDistance(actual, info.frame) <= 1,
+               ZoneAdoption.edgeDistance(actual, frame) > 1 {
+                snapLog("snap all: left #\(info.windowID) (refused and unchanged)")
+                continue
+            }
             let original = layout.entries[info.windowID]?.originalFrame ?? info.frame
             layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
                                       frame: actual, originalFrame: original,
@@ -1198,10 +1291,15 @@ final class DragProcessor {
         var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
         let group = lineGroup(of: entry, edge: edge, liveFrame: live)
         let neighbors = group.far
+        // Only shared edges snap to stock divisions; outer screen edges must not collapse inward.
+        guard !neighbors.isEmpty else {
+            snapLog("edge snap: \(edge) has no neighbor")
+            return
+        }
         for id in group.far + group.allies {
             if let e = layout.entries[id] {
-                startFrames[id] = windows.axElement(pid: e.pid, windowID: id)
-                    .flatMap { windows.frame(of: $0) } ?? e.frame
+                startFrames[id] = startFrame(
+                    of: id, ax: windows.axElement(pid: e.pid, windowID: id), fallback: e.frame)
             }
         }
         let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
@@ -1273,7 +1371,7 @@ final class DragProcessor {
     /// must never be held up that long. Then every tile's frame is taken from
     /// the window server: frames written during the drag were not read back,
     /// and the registry must hold what the screen shows.
-    private func settleMissedFrames() {
+    private func settleMissedFrames(clamping clampedIDs: [CGWindowID] = []) {
         let missed = missedFrames
         missedFrames.removeAll()
         unresponsive.removeAll()
@@ -1281,6 +1379,17 @@ final class DragProcessor {
             guard let self else { return }
             for (id, frame) in missed { self.applyFrame(id: id, frame: frame) }
             self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
+            // Pull back any window whose app clamped its size and left it overhanging a screen edge.
+            for id in clampedIDs where missed[id] == nil {
+                guard let entry = self.layout.entries[id],
+                      let ax = self.windows.axElement(pid: entry.pid, windowID: id) else { continue }
+                let clamped = self.clampedToScreen(entry.frame, requested: entry.frame)
+                if clamped != entry.frame {
+                    self.windows.setFrame(ax, to: clamped, stopAtTimeout: true)
+                    self.layout.updateFrame(id, frame: clamped)
+                }
+            }
+            self.refreshWindowMarks()
         }
     }
 
@@ -1323,7 +1432,8 @@ final class DragProcessor {
         let screenCG = Geometry.toCG(screen.frame)
         let work = workArea(around: frame)
         let f = settings.centerFraction
-        let size = CGSize(width: screenCG.width * f, height: screenCG.height * f)
+        let size = CGSize(width: min(screenCG.width * f, work.width),
+                          height: min(screenCG.height * f, work.height))
         return CGRect(x: work.midX - size.width / 2, y: work.midY - size.height / 2,
                       width: size.width, height: size.height)
     }
@@ -1357,6 +1467,7 @@ final class DragProcessor {
         missedFrames.removeAll()
         dropPostponedResize()
         previewWithheld = false
+        lastDisplacementCheck = 0
         expansion = nil
         candidate = nil
         mode = .idle
@@ -1370,7 +1481,7 @@ final class DragProcessor {
     private func restoreOriginalFrame(at location: CGPoint) {
         guard let target, let entry = layout.entries[target.windowID] else { return }
         // The window has left its tile whether or not the size can be restored.
-        layout.remove(target.windowID)
+        forget(target.windowID)
         guard let ax = axElement(for: target) else { return }
         let live = windows.frame(of: ax) ?? target.frame
         let original = entry.originalFrame

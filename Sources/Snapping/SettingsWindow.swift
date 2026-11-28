@@ -12,6 +12,8 @@ final class SettingsWindow {
     var recordingChanged: ((Bool) -> Void)?
     /// Called when the drag modifier changes.
     var modifierChanged: (() -> Void)?
+    /// Called when the managed-window markers toggle changes.
+    var marksChanged: (() -> Void)?
     /// Enabled only while adoption is on.
     private weak var adoptToleranceControl: NSPopUpButton?
 
@@ -30,12 +32,12 @@ final class SettingsWindow {
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         let size = view.bounds.size
-        let image = NSImage(size: size)
-        image.lockFocus()
-        NSColor.windowBackgroundColor.setFill()
-        NSRect(origin: .zero, size: size).fill()
-        rep.draw(in: NSRect(origin: .zero, size: size))
-        image.unlockFocus()
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.windowBackgroundColor.setFill()
+            rect.fill()
+            rep.draw(in: rect)
+            return true
+        }
         guard let tiff = image.tiffRepresentation,
               let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return }
@@ -46,7 +48,9 @@ final class SettingsWindow {
     // MARK: Window
 
     private func center(_ window: NSWindow) {
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) })
+            ?? NSScreen.main ?? NSScreen.screens.first
         guard let visible = screen?.visibleFrame else { return }
         let size = window.frame.size
         window.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
@@ -81,21 +85,31 @@ final class SettingsWindow {
 
         // Shortcuts
         let snapAll = ShortcutRecorder()
+        let bring = ShortcutRecorder()
         snapAll.shortcut = settings.snapAllShortcut
-        snapAll.onChange = { [weak self] shortcut in
-            self?.settings.snapAllShortcut = shortcut
-            self?.shortcutsChanged?()
+        snapAll.onChange = { [weak self, weak bring] shortcut in
+            guard let self else { return }
+            self.settings.snapAllShortcut = shortcut
+            if let shortcut, shortcut == self.settings.bringToCenterShortcut {
+                self.settings.bringToCenterShortcut = nil
+                bring?.shortcut = nil
+            }
+            self.shortcutsChanged?()
         }
         snapAll.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
         addRow(grid, "Snap All Windows Shortcut",
                tooltip: "Global shortcut that snaps every open window to its nearest zone.",
                control: snapAll)
 
-        let bring = ShortcutRecorder()
         bring.shortcut = settings.bringToCenterShortcut
-        bring.onChange = { [weak self] shortcut in
-            self?.settings.bringToCenterShortcut = shortcut
-            self?.shortcutsChanged?()
+        bring.onChange = { [weak self, weak snapAll] shortcut in
+            guard let self else { return }
+            self.settings.bringToCenterShortcut = shortcut
+            if let shortcut, shortcut == self.settings.snapAllShortcut {
+                self.settings.snapAllShortcut = nil
+                snapAll?.shortcut = nil
+            }
+            self.shortcutsChanged?()
         }
         bring.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
         addRow(grid, "Bring to Center Shortcut",
@@ -185,15 +199,20 @@ final class SettingsWindow {
                               defer: false)
         window.title = "Snapping Settings"
         window.isReleasedWhenClosed = false
+        // A menu-bar app can be activated while its window still belongs to
+        // the Space it was last shown on. Follow the active Space instead.
+        window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
 
         // Version, right-aligned and gray, in the title bar (nudged 2 pt down
         // and 2 pt left from the accessory's default placement).
-        let versionHolder = NSView(frame: NSRect(x: 0, y: 0, width: 56, height: 16))
         let versionLabel = NSTextField(labelWithString: "v\(AppInfo.version)")
         versionLabel.textColor = .secondaryLabelColor
         versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         versionLabel.alignment = .right
-        versionLabel.frame = NSRect(x: 0, y: 4.5, width: 43.5, height: 16)
+        versionLabel.sizeToFit()
+        let holderWidth = max(versionLabel.frame.width + 12.5, 56)
+        let versionHolder = NSView(frame: NSRect(x: 0, y: 0, width: holderWidth, height: 16))
+        versionLabel.frame = NSRect(x: 0, y: 4.5, width: holderWidth - 12.5, height: 16)
         versionHolder.addSubview(versionLabel)
         let versionAccessory = NSTitlebarAccessoryViewController()
         versionAccessory.view = versionHolder
@@ -266,6 +285,7 @@ final class SettingsWindow {
 
     @objc private func toggleMarks(_ sender: NSButton) {
         settings.markTiledWindows = sender.state == .on
+        marksChanged?()
     }
 
     @objc private func toggleAdopt(_ sender: NSButton) {
@@ -363,7 +383,7 @@ final class ShortcutRecorder: NSButton {
             stopRecording()
             return
         }
-        if code == kVK_Delete {
+        if code == kVK_Delete || code == kVK_ForwardDelete {
             stopRecording()
             shortcut = nil
             onChange?(nil)

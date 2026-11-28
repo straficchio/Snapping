@@ -60,8 +60,11 @@ final class ZoneMapOverlay {
         }
         guard let view = panel.contentView as? MapView else { return }
         let work = Geometry.toCG(screen.visibleFrame).insetBy(dx: Settings.shared.gap, dy: Settings.shared.gap)
-        view.zones = Zones.gridZones(work: work, gap: Settings.shared.gap) + extraZones
-        view.needsDisplay = true
+        let newZones = Zones.gridZones(work: work, gap: Settings.shared.gap) + extraZones
+        if view.zones != newZones {
+            view.zones = newZones
+            view.needsDisplay = true
+        }
         if !panel.isVisible {
             panel.order(.below, relativeTo: Int(belowWindowID))
             if !panel.isVisible { panel.orderFrontRegardless() }
@@ -69,8 +72,9 @@ final class ZoneMapOverlay {
     }
 
     func hide() {
-        for panel in panels.values where panel.isVisible {
-            panel.orderOut(nil)
+        for panel in panels.values {
+            if panel.isVisible { panel.orderOut(nil) }
         }
+        panels.removeAll()
     }
 }

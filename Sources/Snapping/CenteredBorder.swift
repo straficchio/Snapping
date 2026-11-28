@@ -114,5 +114,6 @@ final class CenteredBorder {
                 panel.orderOut(nil)
             }
         }
+        self.panels.removeAll()
     }
 }

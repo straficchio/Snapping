@@ -59,6 +59,28 @@ final class SnapLayoutTests: XCTestCase {
         XCTAssertEqual(Array(layout.entries.keys), [2])
     }
 
+    func testReplaceAllReplacesTheLayout() {
+        let layout = SnapLayout()
+        layout.register(entry(1))
+        layout.replaceAll([2: entry(2)])
+        XCTAssertEqual(Array(layout.entries.keys), [2])
+    }
+
+    /// A saved tile is restored only while its window is still there and still
+    /// where the tile was; the registry keeps the live frame.
+    func testRestorableKeepsOnlyWindowsStillOnTheirTile() {
+        let saved: [CGWindowID: SnapEntry] = [1: entry(1)]   // frame 0,0 100x100
+        let exact = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertEqual(SnapLayout.restorable(saved, liveFrames: [1: exact]).count, 1)
+        let nudge = CGRect(x: 1, y: 1, width: 99, height: 99)
+        XCTAssertEqual(SnapLayout.restorable(saved, liveFrames: [1: nudge])[1]?.frame, nudge)
+        // Moved or resized beyond the tolerance: no longer that tile.
+        XCTAssertTrue(SnapLayout.restorable(saved, liveFrames: [1: exact.offsetBy(dx: 5, dy: 0)]).isEmpty)
+        XCTAssertTrue(SnapLayout.restorable(saved, liveFrames: [1: CGRect(x: 0, y: 0, width: 120, height: 100)]).isEmpty)
+        // Gone while the Space was away.
+        XCTAssertTrue(SnapLayout.restorable(saved, liveFrames: [:]).isEmpty)
+    }
+
     func testRefreshFramesTakesWhatTheWindowServerSays() {
         let layout = SnapLayout()
         layout.register(entry(1))

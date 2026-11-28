@@ -47,11 +47,12 @@ final class TilingIndicator {
         return panel
     }
 
-    /// Show a dot for each mark; any other dot is hidden.
+    /// Show a dot for each mark; any other dot is hidden and released.
     func show(_ marks: [(id: CGWindowID, center: CGPoint)]) {
         let live = Set(marks.map(\.id))
-        for (id, panel) in panels where !live.contains(id) && panel.isVisible {
-            panel.orderOut(nil)
+        for (id, panel) in panels where !live.contains(id) {
+            if panel.isVisible { panel.orderOut(nil) }
+            panels.removeValue(forKey: id)
         }
         guard !marks.isEmpty else { return }
         let half = Self.panelSize / 2
@@ -77,5 +78,6 @@ final class TilingIndicator {
         for panel in panels.values where panel.isVisible {
             panel.orderOut(nil)
         }
+        panels.removeAll()
     }
 }
