@@ -142,6 +142,7 @@ menu-bar symbol is unchanged.
 | `AppDelegate.swift` | menu bar item, menu, hot key wiring, permission timer |
 | `Log.swift` | debug log file |
 | `SystemTiling.swift` | reads the macOS window tiling switches |
+| `SnappingActiveMenuItemView.swift` | the "Snapping Active" menu row with the modifier hint |
 | `AppInfo.swift`, `Haptics.swift`, `main.swift` | version, haptic feedback, entry point |
 
 ## Debugging
