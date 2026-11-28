@@ -1,0 +1,75 @@
+import CoreGraphics
+
+/// Snap All: which window takes which zone. Kept apart from the windows
+/// themselves so the assignment can be tested.
+enum SnapAllPlanner {
+    struct Window {
+        let id: CGWindowID
+        let frame: CGRect
+        let screenID: CGDirectDisplayID
+        let work: CGRect   // the screen's visible frame inset by the gap
+    }
+
+    struct Assignment: Equatable {
+        let id: CGWindowID
+        let frame: CGRect
+    }
+
+    /// Assign every window to the closest free landing zone on its screen
+    /// (best-matching windows pick first). Windows with no zone left are not
+    /// in the result. Assignments are in the order they were made.
+    static func assign(_ windows: [Window], gap: CGFloat) -> [Assignment] {
+        struct Job {
+            let window: Window
+            var zones: [CGRect]
+            var quality: CGFloat
+        }
+
+        var jobs: [Job] = []
+        for window in windows {
+            let zones = Zones.gridZones(work: window.work, gap: gap)
+            guard let quality = zones.map({ overlapQuality($0, window.frame) }).max() else { continue }
+            jobs.append(Job(window: window, zones: zones, quality: quality))
+        }
+
+        // A lone window on a screen may also take the whole screen, but only
+        // if it is already larger than the biggest grid zone (the 2/3 one),
+        // so "snap all" on a normal-sized window still tiles it.
+        let perScreen = Dictionary(grouping: jobs, by: { $0.window.screenID })
+        for index in jobs.indices {
+            let job = jobs[index]
+            guard perScreen[job.window.screenID]?.count == 1 else { continue }
+            let twoThirdsWidth = job.window.work.width * (2.0 / 3.0) - gap / 2
+            let twoThirdsArea = twoThirdsWidth * job.window.work.height
+            guard job.window.frame.width * job.window.frame.height > twoThirdsArea else { continue }
+            jobs[index].zones.append(job.window.work)
+            jobs[index].quality = jobs[index].zones.map { overlapQuality($0, job.window.frame) }.max() ?? jobs[index].quality
+        }
+
+        // Best matches pick first, so a good fit is not taken by a poor one.
+        jobs.sort { $0.quality > $1.quality }
+
+        var claimed: [CGDirectDisplayID: [CGRect]] = [:]
+        var assignments: [Assignment] = []
+        for job in jobs {
+            let taken = claimed[job.window.screenID] ?? []
+            let available = job.zones.filter { zone in
+                !taken.contains { $0.intersects(zone.insetBy(dx: 0.5, dy: 0.5)) }
+            }
+            guard let frame = available.max(by: {
+                overlapQuality($0, job.window.frame) < overlapQuality($1, job.window.frame)
+            }) else { continue }   // no space left → leave the window free
+            claimed[job.window.screenID, default: []].append(frame)
+            assignments.append(Assignment(id: job.window.id, frame: frame))
+        }
+        return assignments
+    }
+
+    /// Shape similarity between a zone and a window (intersection over union).
+    static func overlapQuality(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let inter = a.intersection(b)
+        let interArea = inter.isNull ? 0 : inter.width * inter.height
+        let union = a.width * a.height + b.width * b.height - interArea
+        return union > 0 ? interArea / union : 0
+    }
+}

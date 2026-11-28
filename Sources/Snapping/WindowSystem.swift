@@ -10,8 +10,34 @@ struct WindowInfo {
     let pid: pid_t
     let windowID: CGWindowID
     let frame: CGRect          // CG coordinates (top-left origin)
-    let title: String
     let ownerName: String
+    var alpha: Double = 1
+}
+
+/// One reading of the on-screen window list, shared by everything a single
+/// mouse down needs so the list is queried once.
+struct WindowSnapshot {
+    /// Normal (layer 0) windows of other apps, front to back.
+    let windows: [WindowInfo]
+    /// Every on-screen window of other apps, any layer.
+    let liveIDs: Set<CGWindowID>
+    /// Our own normal windows, each with the number of `windows` in front of it.
+    let ownWindows: [(inFront: Int, frame: CGRect)]
+
+    /// Topmost visible normal window under the point.
+    func window(at point: CGPoint) -> WindowInfo? {
+        hitIndex(at: point).map { windows[$0] }
+    }
+
+    /// True when one of our own windows is what the user sees at the point.
+    func isCoveredByOwnWindow(_ point: CGPoint) -> Bool {
+        let hit = hitIndex(at: point) ?? windows.count
+        return ownWindows.contains { $0.inFront <= hit && $0.frame.contains(point) }
+    }
+
+    private func hitIndex(at point: CGPoint) -> Int? {
+        windows.firstIndex { $0.alpha >= WindowSystem.minVisibleAlpha && $0.frame.contains(point) }
+    }
 }
 
 /// Window inventory + frame control.
@@ -19,8 +45,26 @@ struct WindowInfo {
 /// CGWindowList for discovery, the Accessibility API for reading and
 /// writing frames.
 final class WindowSystem {
+    /// Outcome of writing a frame through the Accessibility API.
+    enum FrameResult {
+        case applied
+        case refused        // the app rejected part of it (fixed size, minimum size, ...)
+        case unresponsive   // the app did not answer in time; it may still apply it later
+        case invalid        // the element no longer refers to a window
+    }
+
     private var axCache: [CGWindowID: AXUIElement] = [:]
     private let ownPID = ProcessInfo.processInfo.processIdentifier
+
+    init() {
+        applyMessagingTimeout()
+    }
+
+    /// Accessibility calls run inside the event tap callback, so an app that
+    /// does not answer must not hold them for long. Set for the whole process.
+    func applyMessagingTimeout() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
 
     // MARK: Discovery
 
@@ -35,69 +79,56 @@ final class WindowSystem {
         "Snapping",
     ]
 
-    private func isSnappableWindow(pid: pid_t, owner: String) -> Bool {
-        guard pid != ownPID else { return false }
-        guard !Self.excludedOwners.contains(owner) else { return false }
-        if let app = NSRunningApplication(processIdentifier: pid),
-           app.activationPolicy == .prohibited {
-            return false
-        }
-        return true
-    }
+    static let minVisibleAlpha = 0.05
 
-    /// Front-to-back list of normal on-screen windows (current Space only),
-    /// excluding system helpers (see `excludedOwners`).
-    private func onScreenWindows() -> [[String: Any]] {
+    func snapshot() -> WindowSnapshot {
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         let raw = (CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]]) ?? []
-        return raw.filter { info in
-            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t,
-                  let owner = info[kCGWindowOwnerName as String] as? String
-            else { return false }
-            return isSnappableWindow(pid: pid, owner: owner)
-        }
-    }
-
-    /// Topmost normal window under the point — the window a drag starting here
-    /// will move. Skips our own process (status item / HUD).
-    func window(at point: CGPoint) -> WindowInfo? {
-        for info in onScreenWindows() {
-            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let wid = info[kCGWindowNumber as String] as? CGWindowID,
-                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: boundsDict),
-                  frame.contains(point)
+        var windows: [WindowInfo] = []
+        var liveIDs: Set<CGWindowID> = []
+        var ownWindows: [(inFront: Int, frame: CGRect)] = []
+        var prohibited: [pid_t: Bool] = [:]
+        for info in raw {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t else { continue }
+            if pid == ownPID {
+                if info[kCGWindowLayer as String] as? Int == 0,
+                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                   let frame = CGRect(dictionaryRepresentation: boundsDict) {
+                    ownWindows.append((windows.count, frame))
+                }
+                continue
+            }
+            guard let owner = info[kCGWindowOwnerName as String] as? String,
+                  !Self.excludedOwners.contains(owner),
+                  let wid = info[kCGWindowNumber as String] as? CGWindowID
             else { continue }
-            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.05 { continue }
-            return WindowInfo(
-                pid: pid,
-                windowID: wid,
-                frame: frame,
-                title: info[kCGWindowName as String] as? String ?? "",
-                ownerName: info[kCGWindowOwnerName as String] as? String ?? ""
-            )
-        }
-        return nil
-    }
-
-    func onScreenWindowIDs() -> Set<CGWindowID> {
-        Set(onScreenWindows().compactMap { $0[kCGWindowNumber as String] as? CGWindowID })
-    }
-
-    /// All normal on-screen windows, front to back.
-    func allWindows() -> [WindowInfo] {
-        onScreenWindows().compactMap { info in
+            let isProhibited = prohibited[pid] ?? {
+                let value = NSRunningApplication(processIdentifier: pid)?.activationPolicy == .prohibited
+                prohibited[pid] = value
+                return value
+            }()
+            guard !isProhibited else { continue }
+            liveIDs.insert(wid)
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  let wid = info[kCGWindowNumber as String] as? CGWindowID,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: boundsDict)
-            else { return nil }
-            return WindowInfo(pid: pid, windowID: wid, frame: frame,
-                              title: info[kCGWindowName as String] as? String ?? "",
-                              ownerName: info[kCGWindowOwnerName as String] as? String ?? "")
+            else { continue }
+            windows.append(WindowInfo(
+                pid: pid, windowID: wid, frame: frame,
+                ownerName: owner,
+                alpha: info[kCGWindowAlpha as String] as? Double ?? 1
+            ))
         }
+        return WindowSnapshot(windows: windows, liveIDs: liveIDs, ownWindows: ownWindows)
+    }
+
+    /// Current bounds of one window as the window server reports them, without
+    /// calling into the owning app. Nil when the window is not on screen.
+    func liveFrame(of windowID: CGWindowID) -> CGRect? {
+        guard let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]],
+              let boundsDict = list.first?[kCGWindowBounds as String] as? NSDictionary
+        else { return nil }
+        return CGRect(dictionaryRepresentation: boundsDict)
     }
 
     // MARK: Accessibility
@@ -120,38 +151,63 @@ final class WindowSystem {
     }
 
     func frame(of ax: AXUIElement) -> CGRect? {
+        readFrame(of: ax).frame
+    }
+
+    /// Like `frame(of:)`, and also tells a missing answer (`timedOut`) from
+    /// any other failure.
+    func readFrame(of ax: AXUIElement) -> (frame: CGRect?, timedOut: Bool) {
         var origin = CGPoint.zero
         var size = CGSize.zero
         var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &value) == .success,
+        var error = AXUIElementCopyAttributeValue(ax, kAXPositionAttribute as CFString, &value)
+        guard error == .success,
               let v = value, CFGetTypeID(v) == AXValueGetTypeID(),
               AXValueGetValue(v as! AXValue, .cgPoint, &origin)
-        else { return nil }
+        else { return (nil, error == .cannotComplete) }
         value = nil
-        guard AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &value) == .success,
+        error = AXUIElementCopyAttributeValue(ax, kAXSizeAttribute as CFString, &value)
+        guard error == .success,
               let v = value, CFGetTypeID(v) == AXValueGetTypeID(),
               AXValueGetValue(v as! AXValue, .cgSize, &size)
-        else { return nil }
-        return CGRect(origin: origin, size: size)
+        else { return (nil, error == .cannotComplete) }
+        return (CGRect(origin: origin, size: size), false)
     }
 
     /// Apply a frame. Position is set twice around the size change because apps
     /// can clamp size changes and shift the origin (same trick Rectangle uses).
+    /// All three writes are normally sent, even after a failure. An app that
+    /// is not answering still carries out what it was sent once it is free,
+    /// but it keeps only the first few requests (five were measured) and
+    /// drops the rest. So what is sent to such an app has to be rationed:
+    /// - after a first write that timed out, the rest go out without waiting
+    ///   for an answer, so a frame costs one timeout, not three;
+    /// - with `stopAtTimeout` (drag events) nothing more is sent after that
+    ///   first write, and the caller sends the final frame once, later.
     @discardableResult
-    func setFrame(_ ax: AXUIElement, to frame: CGRect) -> Bool {
+    func setFrame(_ ax: AXUIElement, to frame: CGRect, stopAtTimeout: Bool = false) -> FrameResult {
         var origin = frame.origin
         var size = frame.size
-        var ok = true
-        if let pv = AXValueCreate(.cgPoint, &origin) {
-            ok = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv) == .success && ok
+        var errors: [AXError] = []
+        var timedOut = false
+        func write(_ attribute: String, _ value: AXValue?) {
+            guard let value, !(timedOut && stopAtTimeout) else { return }
+            let error = AXUIElementSetAttributeValue(ax, attribute as CFString, value)
+            errors.append(error)
+            if error == .cannotComplete, !timedOut {
+                timedOut = true
+                if !stopAtTimeout { AXUIElementSetMessagingTimeout(ax, 0.05) }
+            }
         }
-        if let sv = AXValueCreate(.cgSize, &size) {
-            ok = AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, sv) == .success && ok
+        write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
+        write(kAXSizeAttribute, AXValueCreate(.cgSize, &size))
+        write(kAXPositionAttribute, AXValueCreate(.cgPoint, &origin))
+        if timedOut, !stopAtTimeout {
+            AXUIElementSetMessagingTimeout(ax, 0)   // 0: the process-wide value again
         }
-        if let pv = AXValueCreate(.cgPoint, &origin) {
-            ok = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, pv) == .success && ok
-        }
-        return ok
+        if errors.contains(.cannotComplete) { return .unresponsive }
+        if errors.contains(.invalidUIElement) { return .invalid }
+        return errors.allSatisfy { $0 == .success } ? .applied : .refused
     }
 
     // MARK: Foreground
@@ -184,10 +240,16 @@ final class WindowSystem {
               let frame = frame(of: window) else { return nil }
         axCache[wid] = window
         return WindowInfo(pid: pid, windowID: wid, frame: frame,
-                          title: "", ownerName: app.localizedName ?? "")
+                          ownerName: app.localizedName ?? "")
     }
 
     func invalidate(windowID: CGWindowID) {
         axCache.removeValue(forKey: windowID)
+    }
+
+    /// Forget elements of windows that are no longer on screen.
+    func pruneCache(liveIDs: Set<CGWindowID>) {
+        guard !axCache.isEmpty else { return }
+        axCache = axCache.filter { liveIDs.contains($0.key) }
     }
 }

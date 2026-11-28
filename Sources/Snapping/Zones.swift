@@ -45,16 +45,27 @@ enum Zones {
         var zones: [CGRect] = []
         let widths: [CGFloat] = [1.0 / 3.0, 1.0 / 2.0, 2.0 / 3.0]
         for f in widths {
-            let w = f * work.width - g / 2
-            let hHalf = work.height / 2 - g / 2
-            for side in [0, 1] {
-                let x = side == 0 ? work.minX : work.maxX - f * work.width + g / 2
-                zones.append(CGRect(x: x, y: work.minY, width: w, height: work.height))
-                zones.append(CGRect(x: x, y: work.minY, width: w, height: hHalf))
-                zones.append(CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf))
+            for right in [false, true] {
+                for height in [SnapCandidate.Kind.Height.full, .top, .bottom] {
+                    zones.append(gridFrame(work: work, gap: g, fraction: f, right: right, height: height))
+                }
             }
         }
         return zones
+    }
+
+    /// One grid zone: `fraction` of the work area's width, on the left or
+    /// right, minus half a gap at the internal seams.
+    private static func gridFrame(work: CGRect, gap g: CGFloat, fraction f: CGFloat, right: Bool,
+                                  height: SnapCandidate.Kind.Height) -> CGRect {
+        let w = f * work.width - g / 2
+        let x = right ? work.maxX - f * work.width + g / 2 : work.minX
+        let hHalf = work.height / 2 - g / 2
+        switch height {
+        case .full:   return CGRect(x: x, y: work.minY, width: w, height: work.height)
+        case .top:    return CGRect(x: x, y: work.minY, width: w, height: hHalf)
+        case .bottom: return CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf)
+        }
     }
 
     static func candidate(
@@ -158,7 +169,7 @@ enum Zones {
     private static func voidCandidate(at mouse: CGPoint, screenID: CGDirectDisplayID,
                                       layout: SnapLayout, visible: CGRect,
                                       settings: Settings) -> SnapCandidate? {
-        let rects = voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        let rects = voids(screenID: screenID, layout: layout, visible: visible, settings: settings)
         // Pick the largest void containing the cursor.
         guard let full = rects.filter({ $0.contains(mouse) })
             .max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
@@ -180,10 +191,14 @@ enum Zones {
             }
     }
 
-    /// Raw uncovered rectangles beside tiled windows (no height variants).
+    /// Raw uncovered rectangles beside tiled windows (no height variants):
+    /// those that border at least one tiled window along a seam, staying
+    /// within that window's extent along the seam. Cached by the layout.
     static func voids(screenID: CGDirectDisplayID, layout: SnapLayout,
                       visible: CGRect, settings: Settings) -> [CGRect] {
-        voidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        layout.voids(on: screenID, gap: settings.gap, visible: visible) {
+            searchVoidRects(screenID: screenID, layout: layout, visible: visible, settings: settings)
+        }
     }
 
     private static func voidFrame(_ full: CGRect, height: SnapCandidate.Kind.Height,
@@ -202,11 +217,9 @@ enum Zones {
         return frame
     }
 
-    /// Uncovered rectangles that border at least one tiled window along a seam,
-    /// staying within that window's extent along the seam. Computed by a
-    /// maximal-rectangle search over uncovered strips.
-    private static func voidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
-                                  visible: CGRect, settings: Settings) -> [CGRect] {
+    /// The search behind `voids`: a maximal-rectangle search over uncovered strips.
+    private static func searchVoidRects(screenID: CGDirectDisplayID, layout: SnapLayout,
+                                        visible: CGRect, settings: Settings) -> [CGRect] {
         let g = settings.gap
         let work = visible.insetBy(dx: g, dy: g)
         guard work.width > 0, work.height > 0 else { return [] }
@@ -220,15 +233,21 @@ enum Zones {
         // must leave the other half to make a complete gap between windows.
         var xs: Set<CGFloat> = [work.minX, work.maxX]
         var ys: Set<CGFloat> = [work.minY, work.maxY]
+        // Along a seam a void ends level with the tile, so the tile's own
+        // edges are candidates too.
         for e in windows {
             xs.insert(e.frame.minX - g); xs.insert(e.frame.maxX + g)
             ys.insert(e.frame.minY - g); ys.insert(e.frame.maxY + g)
+            xs.insert(e.frame.minX); xs.insert(e.frame.maxX)
+            ys.insert(e.frame.minY); ys.insert(e.frame.maxY)
         }
         let xEdges = xs.filter { $0 >= work.minX - 0.5 && $0 <= work.maxX + 0.5 }.sorted()
         let yEdges = ys.filter { $0 >= work.minY - 0.5 && $0 <= work.maxY + 0.5 }.sorted()
 
+        // A void keeps the full gap from every tile.
+        let clearance = max(g - 0.5, 0)
         func overlapped(_ r: CGRect) -> Bool {
-            windows.contains { $0.frame.intersects(r) }
+            windows.contains { $0.frame.insetBy(dx: -clearance, dy: -clearance).intersects(r) }
         }
         // The rect must be a filler *alongside* a window: it shares a seam with
         // the window and stays within that window's extent along the seam.
@@ -281,18 +300,7 @@ enum Zones {
         let height: SnapCandidate.Kind.Height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
 
         let f: CGFloat = width == .third ? 1 / 3 : width == .half ? 1 / 2 : 2 / 3
-        let w = f * work.width - g / 2
-        let x = side == .left ? work.minX : work.maxX - f * work.width + g / 2
-        let frame: CGRect
-        switch height {
-        case .full:
-            frame = CGRect(x: x, y: work.minY, width: w, height: work.height)
-        case .top:
-            frame = CGRect(x: x, y: work.minY, width: w, height: work.height / 2 - g / 2)
-        case .bottom:
-            let h = work.height / 2 - g / 2
-            frame = CGRect(x: x, y: work.maxY - h, width: w, height: h)
-        }
+        let frame = gridFrame(work: work, gap: g, fraction: f, right: side == .right, height: height)
         return SnapCandidate(kind: .grid(side: side, width: width, height: height),
                              frame: frame, neighborID: nil, neighborFrame: nil)
     }

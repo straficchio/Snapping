@@ -263,6 +263,9 @@ final class ShortcutRecorder: NSButton {
     var onRecordingChanged: ((Bool) -> Void)?
 
     private var monitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
+    /// Only one recorder captures keys at a time.
+    private static weak var active: ShortcutRecorder?
 
     init() {
         super.init(frame: .zero)
@@ -283,6 +286,23 @@ final class ShortcutRecorder: NSButton {
 
     @objc private func beginRecording() {
         guard monitor == nil else { return }
+        Self.active?.stopRecording()
+        Self.active = self
+        // Keys only arrive while the window is key, and losing key status is
+        // what ends a recording nobody finished.
+        if let window {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKey()
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in self?.stopRecording() })
+            }
+        }
+        // Also covers a window that never became key.
+        windowObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.stopRecording() })
         title = "Press keys…"
         onRecordingChanged?(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -304,8 +324,8 @@ final class ShortcutRecorder: NSButton {
             onChange?(nil)
             return
         }
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        guard !modifiers.isEmpty else {
+        let modifiers = event.modifierFlags.intersection(Shortcut.supportedModifiers)
+        guard Shortcut.isRecordable(keyCode: code, modifiers: modifiers) else {
             NSSound.beep()
             return
         }
@@ -321,6 +341,9 @@ final class ShortcutRecorder: NSButton {
         let wasRecording = monitor != nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        if Self.active === self { Self.active = nil }
         updateTitle()
         if wasRecording { onRecordingChanged?(false) }
     }

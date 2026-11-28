@@ -11,9 +11,9 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.2.
 - **Drag modifier** (default ⌘ Command, configurable): windows only snap while
   it is held. Releasing it mid-drag cancels the preview.
 - **Zone map** (off by default, optional): while dragging, all 18 snap targets
-  are drawn as faint outlines (widths ⅓ / ½ / ⅔ × left/right ×
-  top-half/bottom-half/full-height), with the active target highlighted by a
-  translucent preview.
+  (plus any void zones) are drawn as faint outlines (widths ⅓ / ½ / ⅔ ×
+  left/right × top-half/bottom-half/full-height), with the active target
+  highlighted by a translucent preview.
 - **Void zone**: beside a tiled window that doesn't span the full width (or
   height), an extra target fills the uncovered space exactly — otherwise a tile
   wider than half would leave no landing zone for the remainder. It is offered
@@ -78,6 +78,7 @@ resize/zoom is suppressed while we drive frames; ordinary moves stay native.
 ```sh
 ./Scripts/make_app.sh     # swift build -c release + assemble .build/Snapping.app
 open .build/Snapping.app
+swift test                # unit tests for the zone, layout and settings logic
 ```
 
 Pushing a `v*` tag (or running the **Build** workflow manually) produces an
@@ -100,6 +101,7 @@ The menu bar item contains:
   ⌃⌥⇧⌘S).
 - **Bring to Center** — shows its global shortcut (default ⌃⌥⇧⌘T).
 - **Settings…** (⌘,) — opens the settings window, always centered on screen.
+- **Check macOS Tiling Settings…**: runs the check described below on demand.
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
@@ -110,8 +112,9 @@ then press the new combination; Esc cancels, Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
 
-On launch (and from **Check macOS Tiling Settings…** in the menu) Snapping checks
-macOS's own window tiling. If **“Drag windows to left or right edge of screen to
+On macOS 15 and later, on launch, when the drag modifier is changed, and from
+**Check macOS Tiling Settings…** in the menu, Snapping checks macOS's own window
+tiling. If **“Drag windows to left or right edge of screen to
 tile”** is on, it warns with instructions to disable it (System Settings →
 Desktop & Dock → Windows); if the drag modifier involves Option and **“Hold
 option key while dragging windows to tile”** is on, it warns about that too.
@@ -126,6 +129,8 @@ menu-bar symbol is unchanged.
 |---|---|
 | `EventTap.swift` | active session CGEventTap, event swallowing |
 | `DragProcessor.swift` | modifier-drag / resize / double-click state machine |
+| `ResizeGeometry.swift` | edge hit testing and resize arithmetic (clamping, magnet, shared grid lines) |
+| `SnapAllPlanner.swift` | which window takes which zone in Snap All |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
 | `PreviewHUD.swift` | active-target preview panel |
@@ -135,6 +140,18 @@ menu-bar symbol is unchanged.
 | `SettingsWindow.swift` | settings window + shortcut recorder |
 | `HotKeys.swift` | global Carbon hot keys |
 | `Geometry.swift` | CG ↔ AppKit coordinate conversion |
+| `AppDelegate.swift` | menu bar item, menu, hot key wiring, permission timer |
+| `Log.swift` | debug log file |
+| `SystemTiling.swift` | reads the macOS window tiling switches |
+| `SnappingActiveMenuItemView.swift` | the "Snapping Active" menu row with the modifier hint |
+| `AppInfo.swift`, `Haptics.swift`, `main.swift` | version, haptic feedback, entry point |
+
+## Debugging
+
+Events are logged to `~/Library/Logs/Snapping.log` (rotated to `Snapping.log.1`
+at 1 MB). Launch arguments: `--settings` opens the settings window,
+`--snapshot <path>` (with `--settings`) saves a PNG of it, `--snap-all` runs
+Snap All shortly after launch.
 
 ## Roadmap
 

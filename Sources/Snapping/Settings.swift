@@ -58,7 +58,7 @@ enum DragModifier: String, CaseIterable {
 /// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
 final class Settings {
     static let shared = Settings()
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
     private enum Key {
         static let modifier = "dragModifier"
@@ -70,7 +70,8 @@ final class Settings {
         static let snapEdge = "snapEdgeToZones"
     }
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         defaults.register(defaults: [
             Key.modifier: DragModifier.command.rawValue,
             Key.restore: true,
@@ -114,14 +115,21 @@ final class Settings {
 
     /// Outer margin and inner gap between tiled windows, in points.
     var gap: CGFloat {
-        get { CGFloat(defaults.double(forKey: Key.gap)) }
+        get { length(Key.gap, fallback: 8) }
         set { defaults.set(Double(newValue), forKey: Key.gap) }
     }
 
     /// Width of the screen-edge band that triggers side tiling.
     var edgeThreshold: CGFloat {
-        get { CGFloat(defaults.double(forKey: Key.edgeThreshold)) }
+        get { length(Key.edgeThreshold, fallback: 12) }
         set { defaults.set(Double(newValue), forKey: Key.edgeThreshold) }
+    }
+
+    /// Stored values can be edited outside the app: keep lengths finite and
+    /// within a sane range, whatever the preferences file says.
+    private func length(_ key: String, fallback: CGFloat) -> CGFloat {
+        let value = defaults.double(forKey: key)
+        return value.isFinite ? CGFloat(min(max(value, 0), 64)) : fallback
     }
 
     // MARK: Shortcuts
@@ -138,10 +146,13 @@ final class Settings {
 
     private func readShortcut(_ name: String, fallback: Shortcut) -> Shortcut? {
         guard let keyCode = defaults.object(forKey: name + "KeyCode") as? Int else { return fallback }
-        guard keyCode >= 0 else { return nil }
-        let modifiers = UInt(defaults.integer(forKey: name + "Modifiers"))
+        guard keyCode >= 0 else { return nil }   // cleared by the user
+        let stored = UInt(truncatingIfNeeded: defaults.integer(forKey: name + "Modifiers"))
+        let modifiers = NSEvent.ModifierFlags(rawValue: stored).intersection(Shortcut.supportedModifiers)
+        // Anything the recorder could not have written counts as unset.
+        guard keyCode <= 0xFFFF, !modifiers.isEmpty else { return fallback }
         let display = defaults.string(forKey: name + "Display") ?? fallback.display
-        return Shortcut(keyCode: keyCode, modifiers: modifiers, display: display)
+        return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue, display: display)
     }
 
     private func writeShortcut(_ name: String, _ shortcut: Shortcut?) {

@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // press while our app is active; collapse them.
     private var lastSnapAll: TimeInterval = 0
     private var lastBringToCenter: TimeInterval = 0
+    /// Recorders currently capturing keys; hot keys stay off meanwhile.
+    private var recordingCount = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -25,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
         settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
         settingsWindow.recordingChanged = { [weak self] recording in
+            self?.recordingCount += recording ? 1 : -1
             if recording {
                 HotKeyCenter.shared.unregister(id: 1)
                 HotKeyCenter.shared.unregister(id: 2)
@@ -68,16 +71,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         // If permission is granted while we're running, (re)start the tap.
+        // If it is revoked, stop the tap: left active it can block all input.
         var wasTrusted = AXIsProcessTrusted()
-        Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] timer in
+        var startFailed = false
+        var enableFailed = false
+        let permissionTimer = Timer(timeInterval: 2.0, repeats: true) { [weak self] timer in
             guard let self else { timer.invalidate(); return }
             let trusted = AXIsProcessTrusted()
-            if trusted, self.settings.snappingEnabled, !self.processor.isRunning || !wasTrusted {
-                snapLog("Accessibility granted, (re)starting event tap")
-                _ = self.processor.start()
+            defer { wasTrusted = trusted }
+            guard trusted else {
+                enableFailed = false
+                if self.processor.isRunning {
+                    snapLog("Accessibility permission lost, stopping event tap")
+                    self.processor.stop()
+                }
+                return
             }
-            wasTrusted = trusted
+            guard self.settings.snappingEnabled else {
+                enableFailed = false
+                return
+            }
+            if !self.processor.isRunning || !wasTrusted {
+                enableFailed = false
+                let started = self.processor.start()
+                if started {
+                    snapLog("Accessibility granted, (re)starting event tap")
+                } else if !startFailed {
+                    snapLog("event tap failed to start")
+                }
+                startFailed = !started
+            } else if self.processor.isTapEnabled {
+                if enableFailed { snapLog("event tap is enabled again") }
+                enableFailed = false
+            } else {
+                // Switch it back on; if that has no effect, build a new one.
+                self.processor.resumeTap()
+                if !self.processor.isTapEnabled { _ = self.processor.start() }
+                if self.processor.isTapEnabled {
+                    snapLog("event tap was disabled, enabled again")
+                    enableFailed = false
+                } else if !enableFailed {
+                    snapLog("event tap is disabled and cannot be enabled")
+                    enableFailed = true
+                }
+            }
         }
+        // Common modes: the tap keeps running while a menu or an alert is open,
+        // so this check has to as well.
+        RunLoop.main.add(permissionTimer, forMode: .common)
     }
 
     private func promptForAccessibilityIfNeeded() {
@@ -89,6 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Hot keys
 
     private func registerHotKeys() {
+        guard recordingCount == 0 else { return }
         HotKeyCenter.shared.register(id: 1, shortcut: settings.snapAllShortcut) { [weak self] in
             self?.snapAllAction()
         }
