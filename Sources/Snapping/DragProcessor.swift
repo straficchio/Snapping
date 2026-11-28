@@ -92,6 +92,8 @@ final class DragProcessor {
     private var resizeQuietUntil: TimeInterval = 0
     private var postponedResize: (location: CGPoint, flags: CGEventFlags)?
     private var resizeFlush: Timer?
+    /// A drag event with the modifier came before the window had moved.
+    private var previewWithheld = false
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -241,6 +243,7 @@ final class DragProcessor {
         dragActive = false
         restoredThisDrag = false
         windowDragged = false
+        previewWithheld = false
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
@@ -545,6 +548,14 @@ final class DragProcessor {
             }
             if settings.modifier.isHeld(in: flags) {
                 noteIfDragged(target)
+                // No preview for a drag inside the window (a file, a selection).
+                guard windowDragged else {
+                    previewWithheld = true
+                    clearCandidate()
+                    zoneMap.hide()
+                    return false
+                }
+                previewWithheld = false
                 let next = Zones.candidate(at: location, draggedID: target.windowID,
                                            draggedTiled: layout.isTiled(target.windowID),
                                            layout: layout, settings: settings)
@@ -562,6 +573,7 @@ final class DragProcessor {
                     }
                 }
             } else {
+                previewWithheld = false
                 clearCandidate()
                 zoneMap.hide()
                 detachIfMoved(target, at: location)
@@ -634,6 +646,7 @@ final class DragProcessor {
             clearCandidate()
             zoneMap.hide()
         case .body:
+            previewWithheld = false
             if dragActive {
                 clearCandidate()
                 zoneMap.hide()
@@ -689,9 +702,16 @@ final class DragProcessor {
         // Snap only a window that is itself being dragged. The modifier may
         // be an ordinary key (Command): a drag inside a window's content,
         // of a file or a selection, must not snap the window it started in.
-        let wantsSnap = settings.modifier.isHeld(in: flags) && candidate != nil
-        if wantsSnap, let target { noteIfDragged(target) }
-        let dragged = wantsSnap && windowDragged
+        // A drag made in one jump only shows as a move now: look once more.
+        if previewWithheld, settings.modifier.isHeld(in: flags), let target {
+            noteIfDragged(target)
+            if windowDragged, candidate == nil {
+                candidate = Zones.candidate(at: location, draggedID: target.windowID,
+                                            draggedTiled: layout.isTiled(target.windowID),
+                                            layout: layout, settings: settings)
+            }
+        }
+        let dragged = settings.modifier.isHeld(in: flags) && windowDragged
         guard let target,
               settings.modifier.isHeld(in: flags),
               let candidate,
@@ -1219,6 +1239,7 @@ final class DragProcessor {
         unresponsive.removeAll()
         missedFrames.removeAll()
         dropPostponedResize()
+        previewWithheld = false
         expansion = nil
         candidate = nil
         mode = .idle
