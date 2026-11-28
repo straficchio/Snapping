@@ -124,7 +124,7 @@ final class SettingsWindow {
                control: adopt)
 
         let adoptTolerance = NSPopUpButton()
-        for t in [4.0, 8.0, 12.0, 20.0] {
+        for t in [2.0, 4.0, 8.0, 12.0, 20.0] {
             adoptTolerance.addItem(withTitle: "\(Int(t)) pt")
             adoptTolerance.lastItem?.representedObject = t
         }

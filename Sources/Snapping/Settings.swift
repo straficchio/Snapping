@@ -81,7 +81,7 @@ final class Settings {
             Key.enabled: true,
             Key.snapEdge: false,
             Key.adoptWindows: true,
-            Key.adoptTolerance: 8.0,
+            Key.adoptTolerance: 4.0,
         ])
     }
 
@@ -131,7 +131,7 @@ final class Settings {
     /// How far (points) a window's edges may be from a zone's edges for the
     /// window to count as already on it.
     var adoptTolerance: CGFloat {
-        get { length(Key.adoptTolerance, fallback: 8) }
+        get { length(Key.adoptTolerance, fallback: 4) }
         set { defaults.set(Double(newValue), forKey: Key.adoptTolerance) }
     }
 

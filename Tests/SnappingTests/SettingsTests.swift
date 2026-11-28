@@ -76,18 +76,18 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(settings.snappingEnabled)
         XCTAssertFalse(settings.snapEdgeToZones)
         XCTAssertTrue(settings.adoptWindows)
-        XCTAssertEqual(settings.adoptTolerance, 8)
+        XCTAssertEqual(settings.adoptTolerance, 4)
     }
 
     func testAdoptionSettingsRoundTrip() {
         settings.adoptWindows = false
         XCTAssertFalse(settings.adoptWindows)
-        for tolerance in [4.0, 8.0, 12.0, 20.0] {
+        for tolerance in [2.0, 4.0, 8.0, 12.0, 20.0] {
             settings.adoptTolerance = tolerance
             XCTAssertEqual(settings.adoptTolerance, tolerance)
         }
         defaults.set(Double.nan, forKey: "adoptTolerance")
-        XCTAssertEqual(settings.adoptTolerance, 8)
+        XCTAssertEqual(settings.adoptTolerance, 4)
     }
 
     func testEveryGapTheSettingsWindowOffersIsKept() {

@@ -32,7 +32,7 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.3.
 - **Gaps**: full gap at screen edges; each window leaves half a gap at shared
   internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
 - **Adoption at start** (on by default): windows that are already sitting on a
-  zone when Snapping starts — within the adoption margin (default 8 pt) — are
+  zone when Snapping starts — within the adoption margin (default 4 pt) — are
   treated as tiled and aligned exactly to that zone. Their pre-adoption frame is
   kept, so dragging one away restores its size if that option is on. Dialogs,
   sheets, floating panels and full-screen windows are never adopted.
@@ -120,7 +120,7 @@ The menu bar item contains:
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
 restore size when dragging away, show zone map while dragging, adopt windows
-already on a zone (with an adoption margin of 4, 8, 12 or 20 pt), snap free
+already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
 window edges to zones (default off — free windows keep the app's native edge
 resize), gap, and the two global shortcuts (click a shortcut button, then press
 the new combination; Esc cancels, Delete clears).
