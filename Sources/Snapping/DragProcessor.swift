@@ -448,7 +448,9 @@ final class DragProcessor {
                                 let emptyTargets, let startMouse, let work):
             var deltas: [Edge: CGFloat] = [:]
             for edge in edges {
-                let raw = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
+                // Whole points: an app rounds the position and the size of a
+                // fractional frame by different rules, and tiles would drift.
+                let raw = (edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y).rounded()
                 deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                   neighbors: neighborsByEdge[edge] ?? [],
                                                   allies: alliesByEdge[edge] ?? [],
@@ -465,7 +467,8 @@ final class DragProcessor {
                     ) else { continue }
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                       neighbors: neighborsByEdge[edge] ?? [],
-                                                      work: work, raw: nearest - baseEdge(primary, edge))
+                                                      work: work,
+                                                      raw: (nearest - baseEdge(primary, edge)).rounded())
                 }
 
                 // Highlight the empty zone this edge will expand into on release.
@@ -502,7 +505,7 @@ final class DragProcessor {
             let c = CGPoint(x: startFrame.midX, y: startFrame.midY)
             var size = startFrame.size
             for edge in edges {
-                let d = edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y
+                let d = (edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y).rounded()
                 if edge.isHorizontal {
                     let proposed = edge == .right ? startFrame.width + 2 * d : startFrame.width - 2 * d
                     let limit = 2 * min(c.x - work.minX, work.maxX - c.x)
@@ -670,7 +673,7 @@ final class DragProcessor {
                 let edge = expansion.edge
                 let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                                neighbors: [], work: work,
-                                               raw: targetEdge(expansion.void, edge) - baseEdge(primary, edge))
+                                               raw: (targetEdge(expansion.void, edge) - baseEdge(primary, edge)).rounded())
                 let frame = ResizeGeometry.settingEdge(edge, of: current, to: baseEdge(primary, edge) + delta)
                 // A parked window counts where it is about to be put.
                 let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
@@ -1094,7 +1097,7 @@ final class DragProcessor {
         }
         let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
                                        neighbors: neighbors, allies: group.allies,
-                                       work: work, raw: line - seam)
+                                       work: work, raw: (line - seam).rounded())
         // A line the edge cannot reach is not a snap: moving part of the way
         // would only shrink a window toward its minimum size.
         guard abs(delta - (line - seam)) <= 0.5 else {
