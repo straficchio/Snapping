@@ -90,6 +90,10 @@ final class DragProcessor {
     /// The edge and empty zone highlighted by the last drag event of a
     /// constrained resize; applied on release.
     private var expansion: (edge: Edge, void: CGRect)?
+    /// Resize events are applied one at a time, see `postponeResize`.
+    private var resizeQuietUntil: TimeInterval = 0
+    private var postponedResize: (location: CGPoint, flags: CGEventFlags)?
+    private var resizeFlush: Timer?
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
@@ -199,6 +203,7 @@ final class DragProcessor {
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
+        dropPostponedResize()
         expansion = nil
         candidate = nil
         mode = .idle
@@ -331,6 +336,69 @@ final class DragProcessor {
 
     private func mouseDragged(to location: CGPoint, flags: CGEventFlags) -> Bool {
         guard let target else { return pressIsSwallowed }
+        if isResizing {
+            if postponeResize(to: location, flags: flags) { return true }
+            let started = ProcessInfo.processInfo.systemUptime
+            defer { resizeApplied(since: started) }
+            return applyDrag(to: location, flags: flags, target: target)
+        }
+        return applyDrag(to: location, flags: flags, target: target)
+    }
+
+    private var isResizing: Bool {
+        switch mode {
+        case .constrainedResize, .centerResize, .zoneEdgeResize: return true
+        case .idle, .body, .passthrough, .swallowing: return false
+        }
+    }
+
+    // A resize event waits for every window involved to take its new frame.
+    // Mouse events arrive faster than that, so applying each one would build a
+    // backlog: the windows trail the pointer and the system ends up switching
+    // the tap off. Instead, after each applied event the ones that follow
+    // closely are only remembered, and the latest is applied a moment later.
+
+    private func postponeResize(to location: CGPoint, flags: CGEventFlags) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now < resizeQuietUntil else {
+            resizeFlush?.invalidate()
+            resizeFlush = nil
+            postponedResize = nil
+            return false
+        }
+        postponedResize = (location, flags)
+        if resizeFlush == nil {
+            let timer = Timer(timeInterval: resizeQuietUntil - now + 0.005, repeats: false) { [weak self] _ in
+                self?.flushPostponedResize()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            resizeFlush = timer
+        }
+        return true
+    }
+
+    private func resizeApplied(since started: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        resizeQuietUntil = now + min(max(now - started, 0.004), 0.1)
+    }
+
+    private func flushPostponedResize() {
+        resizeFlush?.invalidate()
+        resizeFlush = nil
+        guard let postponed = postponedResize, isResizing else { return }
+        postponedResize = nil
+        resizeQuietUntil = 0
+        _ = mouseDragged(to: postponed.location, flags: postponed.flags)
+    }
+
+    private func dropPostponedResize() {
+        resizeFlush?.invalidate()
+        resizeFlush = nil
+        postponedResize = nil
+        resizeQuietUntil = 0
+    }
+
+    private func applyDrag(to location: CGPoint, flags: CGEventFlags, target: WindowInfo) -> Bool {
         switch mode {
         case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let alliesByEdge,
                                 let emptyTargets, let startMouse, let work):
@@ -509,6 +577,7 @@ final class DragProcessor {
         guard !settings.modifier.isHeld(in: flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
+            dropPostponedResize()
             unresponsive.removeAll()
             missedFrames.removeAll()
             for (id, f) in startFrames { applyFrame(id: id, frame: f) }
@@ -516,6 +585,7 @@ final class DragProcessor {
             clearCandidate()
             zoneMap.hide()
         case .centerResize(_, let startFrame, _, _), .zoneEdgeResize(_, let startFrame):
+            dropPostponedResize()
             unresponsive.removeAll()
             missedFrames.removeAll()
             if let target { applyFrame(id: target.windowID, frame: startFrame) }
@@ -535,6 +605,7 @@ final class DragProcessor {
     // MARK: Mouse up
 
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
+        flushPostponedResize()
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, let work):
             // Release inside empty space: expand into the highlighted zone.
@@ -1106,6 +1177,7 @@ final class DragProcessor {
         detachedEntry = nil
         unresponsive.removeAll()
         missedFrames.removeAll()
+        dropPostponedResize()
         expansion = nil
         candidate = nil
         mode = .idle
