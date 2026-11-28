@@ -69,6 +69,8 @@ final class Settings {
         static let snapEdge = "snapEdgeToZones"
         static let adoptWindows = "adoptWindowsOnZones"
         static let adoptTolerance = "adoptTolerance"
+        static let debugLogging = "debugLogging"
+        static let markTiledWindows = "markTiledWindows"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -82,6 +84,8 @@ final class Settings {
             Key.snapEdge: false,
             Key.adoptWindows: true,
             Key.adoptTolerance: 4.0,
+            Key.debugLogging: false,
+            Key.markTiledWindows: true,
         ])
     }
 
@@ -133,6 +137,19 @@ final class Settings {
     var adoptTolerance: CGFloat {
         get { length(Key.adoptTolerance, fallback: 4) }
         set { defaults.set(Double(newValue), forKey: Key.adoptTolerance) }
+    }
+
+    /// Write the action log to ~/Library/Logs/Snapping.log. Off by default:
+    /// the log records clicks and window moves, and is meant for a bug hunt.
+    var debugLogging: Bool {
+        get { defaults.bool(forKey: Key.debugLogging) }
+        set { defaults.set(newValue, forKey: Key.debugLogging) }
+    }
+
+    /// Show a small dot at the top-left corner of every tiled window.
+    var markTiledWindows: Bool {
+        get { defaults.bool(forKey: Key.markTiledWindows) }
+        set { defaults.set(newValue, forKey: Key.markTiledWindows) }
     }
 
     /// Stored values can be edited outside the app: keep lengths finite and

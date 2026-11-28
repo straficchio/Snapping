@@ -1,7 +1,10 @@
 import Foundation
 
-/// Debug log → ~/Library/Logs/Snapping.log (and stderr).
+/// Debug log → ~/Library/Logs/Snapping.log. Off unless the user enables
+/// "Write Debug Log" in Settings: the log records clicks and window moves,
+/// so it is only written while someone is diagnosing a problem.
 func snapLog(_ message: String) {
+    guard Settings.shared.debugLogging else { return }
     LogFile.shared.write("\(Date()) \(message)\n")
 }
 

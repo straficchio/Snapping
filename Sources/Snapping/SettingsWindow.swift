@@ -116,6 +116,13 @@ final class SettingsWindow {
                tooltip: "Outline every landing zone on screen while dragging.",
                control: zoneMap)
 
+        // Tiled-window markers
+        let marks = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleMarks(_:)))
+        marks.state = settings.markTiledWindows ? .on : .off
+        addRow(grid, "Mark Tiled Windows",
+               tooltip: "Show a small dot at the top-left corner of every tiled window.",
+               control: marks)
+
         // Adopt windows already on a zone
         let adopt = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleAdopt(_:)))
         adopt.state = settings.adoptWindows ? .on : .off
@@ -156,6 +163,13 @@ final class SettingsWindow {
         addRow(grid, "Gap",
                tooltip: "Space between snapped windows and at screen edges.",
                control: gap)
+
+        // Debug logging (off by default)
+        let logging = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleLogging(_:)))
+        logging.state = settings.debugLogging ? .on : .off
+        addRow(grid, "Enable logging",
+               tooltip: "Writes actions and window moves to ~/Library/Logs/Snapping.log for troubleshooting. Off by default.",
+               control: logging)
 
         if grid.numberOfColumns > 1 {
             grid.column(at: 0).xPlacement = .trailing
@@ -250,6 +264,10 @@ final class SettingsWindow {
         settings.showZoneMap = sender.state == .on
     }
 
+    @objc private func toggleMarks(_ sender: NSButton) {
+        settings.markTiledWindows = sender.state == .on
+    }
+
     @objc private func toggleAdopt(_ sender: NSButton) {
         settings.adoptWindows = sender.state == .on
         adoptToleranceControl?.isEnabled = settings.adoptWindows
@@ -267,6 +285,16 @@ final class SettingsWindow {
 
     @objc private func pickGap(_ sender: NSPopUpButton) {
         if let value = sender.selectedItem?.representedObject as? Double { settings.gap = value }
+    }
+
+    @objc private func toggleLogging(_ sender: NSButton) {
+        if sender.state == .on {
+            settings.debugLogging = true
+            snapLog("debug logging enabled (version \(AppInfo.version))")
+        } else {
+            snapLog("debug logging disabled")
+            settings.debugLogging = false
+        }
     }
 }
 

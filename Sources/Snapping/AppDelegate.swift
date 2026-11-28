@@ -148,6 +148,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) { [weak self] _ in
             self?.processor.screensChanged()
         }
+
+        // Each Space has its own layout. When one becomes active, forget the
+        // windows of the Space that was left and adopt this Space's windows.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.processor.activeSpaceChanged()
+        }
     }
 
     private func promptForAccessibilityIfNeeded() {

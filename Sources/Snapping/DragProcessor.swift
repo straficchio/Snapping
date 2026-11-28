@@ -48,6 +48,9 @@ final class DragProcessor {
     private let layout = SnapLayout()
     private let hud = PreviewHUD()
     private let zoneMap = ZoneMapOverlay()
+    private let tilingMarks = TilingIndicator()
+    /// Redraws the tiled-window markers; nil until the tap is started.
+    private var markTimer: Timer?
     // One tap instance for the lifetime of the processor: the tap callback
     // holds an unretained pointer to it, so it must never be deallocated
     // while a mach-port callback could still be in flight.
@@ -94,11 +97,15 @@ final class DragProcessor {
     func start() -> Bool {
         abandonPress()
         windows.applyMessagingTimeout()
+        startMarkTimer()
         return tap.start()
     }
 
     func stop() {
         tap.stop()
+        markTimer?.invalidate()
+        markTimer = nil
+        tilingMarks.hide()
         abandonPress()
     }
 
@@ -125,6 +132,66 @@ final class DragProcessor {
         layout.refreshFrames { self.windows.liveFrame(of: $0) }
         layout.resolveScreens()
         snapLog("displays changed: \(NSScreen.screens.count) display(s), \(layout.entries.count) tile(s) kept")
+        refreshTilingMarks()
+    }
+
+    /// The active Space changed. Windows of the Space left behind are out of
+    /// reach and must not keep blocking zones here, and a press in flight
+    /// belongs to the old Space. Once the switch has settled, take stock of
+    /// this Space and adopt the windows already on a zone: every Space then
+    /// behaves like the one the app started in.
+    func activeSpaceChanged() {
+        abandonPress()
+        hud.hide()
+        zoneMap.hide()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            let snapshot = self.windows.snapshot()
+            self.layout.prune(liveIDs: snapshot.liveIDs)
+            self.windows.pruneCache(liveIDs: snapshot.liveIDs)
+            self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
+            self.layout.resolveScreens()
+            snapLog("space changed: \(self.layout.entries.count) tile(s) kept")
+            self.adoptWindowsOnZones()
+            self.refreshTilingMarks()
+        }
+    }
+
+    // MARK: Tiled-window markers
+
+    private func startMarkTimer() {
+        guard markTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            self?.refreshTilingMarks()
+        }
+        timer.tolerance = 0.2
+        RunLoop.main.add(timer, forMode: .common)
+        markTimer = timer
+    }
+
+    /// Put a dot on every tiled window that is visible on this Space. A press
+    /// in progress hides the marks, because windows move without the registry
+    /// following every frame; a window covered by another gets no dot either.
+    private func refreshTilingMarks() {
+        guard settings.snappingEnabled, settings.markTiledWindows, case .idle = mode else {
+            tilingMarks.hide()
+            return
+        }
+        let tiled = layout.entries.values.filter { $0.placement == .tiled }
+        guard !tiled.isEmpty else {
+            tilingMarks.hide()
+            return
+        }
+        let snapshot = windows.snapshot()
+        var centers: [CGPoint] = []
+        centers.reserveCapacity(tiled.count)
+        for entry in tiled {
+            let point = TilingIndicator.dotCenter(for: entry.frame)
+            guard !snapshot.isCoveredByOwnWindow(point),
+                  snapshot.window(at: point)?.windowID == entry.windowID else { continue }
+            centers.append(point)
+        }
+        tilingMarks.show(centers)
     }
 
     /// Center (or un-center) the window focused in the frontmost app.
@@ -971,15 +1038,22 @@ final class DragProcessor {
                 id: info.windowID,
                 frame: info.frame,
                 screenID: Geometry.screenNumber(of: screen),
-                zones: Zones.gridZones(work: work, gap: settings.gap)))
+                // The fill-screen target is a zone too: a maximized window
+                // is already where the menu-bar drop would put it.
+                zones: Zones.gridZones(work: work, gap: settings.gap) + [work]))
         }
 
         var adopted = 0
         for assignment in ZoneAdoption.assign(candidates, tolerance: settings.adoptTolerance) {
             guard let (info, ax) = found[assignment.id] else { continue }
-            let result = windows.setFrame(ax, to: assignment.frame, stopAtTimeout: true)
-            guard result == .applied || result == .refused else { continue }
-            let frame = observedFrame(of: ax, requested: assignment.frame)
+            // Already on the zone: no write, so arriving in a Space again
+            // costs nothing and nothing flickers.
+            var frame = info.frame
+            if ZoneAdoption.edgeDistance(info.frame, assignment.frame) > 0.5 {
+                let result = windows.setFrame(ax, to: assignment.frame, stopAtTimeout: true)
+                guard result == .applied || result == .refused else { continue }
+                frame = observedFrame(of: ax, requested: assignment.frame)
+            }
             layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
                                       frame: frame, originalFrame: info.frame,
                                       screenID: assignment.screenID))
@@ -987,6 +1061,7 @@ final class DragProcessor {
             adopted += 1
         }
         if adopted > 0 { snapLog("adopted \(adopted) window(s) already on a zone") }
+        refreshTilingMarks()
     }
 
     // MARK: Resize helpers
@@ -1231,6 +1306,7 @@ final class DragProcessor {
         mode = .idle
         hud.hide()
         zoneMap.hide()
+        refreshTilingMarks()
     }
 
     /// Restore the pre-snap size, anchored proportionally under the cursor so

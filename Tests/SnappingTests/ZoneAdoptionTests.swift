@@ -63,6 +63,14 @@ final class ZoneAdoptionTests: XCTestCase {
         XCTAssertTrue(ZoneAdoption.assign([window(1, loose)], tolerance: 8).isEmpty)
     }
 
+    /// The fill-screen target counts as a zone: a maximized window is already
+    /// where dropping it at the menu bar would put it.
+    func testTheFillScreenZoneIsAZoneToo() {
+        let frame = work.insetBy(dx: 2, dy: 2)
+        XCTAssertEqual(ZoneAdoption.zone(for: frame, zones: zones + [work], tolerance: 8)?.zone, work)
+        XCTAssertNil(ZoneAdoption.zone(for: frame, zones: zones, tolerance: 8))
+    }
+
     func testTheSameZoneOnAnotherScreenIsNotContested() {
         let zone = zones[6]
         let result = ZoneAdoption.assign([window(1, zone, screen: 1),

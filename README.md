@@ -4,7 +4,7 @@ A macOS window-snapping and layout-management app. Hold a modifier of your
 choice while dragging any window: a translucent preview shows the region the
 window will snap to, updating live as you drag. Release to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.3.
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.4.
 
 ## Mechanics
 
@@ -31,11 +31,18 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.3.
   (quarters); the neighbor takes the complement.
 - **Gaps**: full gap at screen edges; each window leaves half a gap at shared
   internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
-- **Adoption at start** (on by default): windows that are already sitting on a
-  zone when Snapping starts — within the adoption margin (default 4 pt) — are
-  treated as tiled and aligned exactly to that zone. Their pre-adoption frame is
-  kept, so dragging one away restores its size if that option is on. Dialogs,
-  sheets, floating panels and full-screen windows are never adopted.
+- **Tiled marker** (on by default): a 2 pt dot in the window frame's own colour
+  at the top-left corner of every tiled window, set slightly outside the
+  rounded frame so it reads as part of it. Windows covered by another window
+  get no dot, and the marks hide during a drag.
+- **Adoption** (on by default): windows that are already sitting on a zone
+  when Snapping starts — grid zones or the fill-screen target, within the
+  adoption margin (default 4 pt) — are treated as tiled and aligned exactly to
+  that zone. Each Space is adopted as you switch to it: the Space left behind
+  is forgotten, so invisible tiles never block zones, and returning to a Space
+  picks its layout up again. The pre-adoption frame is kept, so dragging a
+  window away restores its size if that option is on. Dialogs, sheets,
+  floating panels and native full-screen windows are never adopted.
 
 ### Window interactions (modifier held)
 
@@ -119,11 +126,13 @@ The menu bar item contains:
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
-restore size when dragging away, show zone map while dragging, adopt windows
+restore size when dragging away, show zone map while dragging, mark tiled
+windows, adopt windows
 already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
 window edges to zones (default off — free windows keep the app's native edge
-resize), gap, and the two global shortcuts (click a shortcut button, then press
-the new combination; Esc cancels, Delete clears).
+resize), gap, debug logging (default off — see Debugging), and the two global
+shortcuts (click a shortcut button, then press the new combination; Esc cancels,
+Delete clears).
 
 Fill-screen at the menu bar and snapping to screen sides are always enabled.
 
@@ -147,6 +156,7 @@ menu-bar symbol is unchanged.
 | `ResizeGeometry.swift` | edge hit testing and resize arithmetic (clamping, magnet, shared grid lines) |
 | `SnapAllPlanner.swift` | which window takes which zone in Snap All |
 | `ZoneAdoption.swift` | which windows are already on a zone at start |
+| `TilingIndicator.swift` | the dot drawn on every tiled window |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
 | `PreviewHUD.swift` | active-target preview panel |
@@ -164,8 +174,11 @@ menu-bar symbol is unchanged.
 
 ## Debugging
 
-Events are logged to `~/Library/Logs/Snapping.log` (rotated to `Snapping.log.1`
-at 1 MB). Launch arguments: `--settings` opens the settings window,
+Debug logging is **off by default**; turn on **Enable logging** in Settings to
+record actions and window moves. The file is `~/Library/Logs/Snapping.log`
+(rotated to `Snapping.log.1` at 1 MB), and enabling the option writes a line
+with the app version so a report has its context. Launch arguments: `--settings`
+opens the settings window,
 `--snapshot <path>` (with `--settings`) saves a PNG of it, `--snap-all` runs
 Snap All shortly after launch.
 

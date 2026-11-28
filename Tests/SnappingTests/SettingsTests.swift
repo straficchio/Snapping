@@ -77,6 +77,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(settings.snapEdgeToZones)
         XCTAssertTrue(settings.adoptWindows)
         XCTAssertEqual(settings.adoptTolerance, 4)
+        XCTAssertFalse(settings.debugLogging)
+        XCTAssertTrue(settings.markTiledWindows)
+    }
+
+    func testTiledMarkerSettingRoundTrip() {
+        settings.markTiledWindows = false
+        XCTAssertFalse(settings.markTiledWindows)
+        settings.markTiledWindows = true
+        XCTAssertTrue(settings.markTiledWindows)
+    }
+
+    func testDebugLoggingRoundTrip() {
+        settings.debugLogging = true
+        XCTAssertTrue(settings.debugLogging)
+        settings.debugLogging = false
+        XCTAssertFalse(settings.debugLogging)
     }
 
     func testAdoptionSettingsRoundTrip() {
