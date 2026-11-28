@@ -66,9 +66,7 @@ final class DragProcessor {
     // while a mach-port callback could still be in flight.
     private lazy var tap: EventTap = EventTap(
         onEvent: { [weak self] type, event in self?.handle(type: type, event: event) ?? false },
-        // The button may have been released, or pressed again, unseen: whatever
-        // press was in progress cannot be trusted any more.
-        onInterrupted: { [weak self] in self?.abandonPress() }
+        onInterrupted: { [weak self] in self?.tapWasInterrupted() }
     )
 
     // Per-drag state
@@ -144,13 +142,43 @@ final class DragProcessor {
 
     func resumeTap() {
         tap.reenable()
-        abandonPress()
+        tapWasInterrupted()
+    }
+
+    /// The tap was off for a moment and events were missed. A press whose
+    /// mouse down was swallowed goes on if the button is still physically
+    /// down and no mouse down went past the tap meanwhile. The session's
+    /// button state tells: it never shows a swallowed mouse down, so if it
+    /// shows the button down, the user pressed again unseen and an app was
+    /// sent that mouse down. Swallowing the rest would leave the app waiting
+    /// for a mouse up. A press that was not swallowed cannot be told from a
+    /// new one: it ends. (The event counters are no use here: they lag by up
+    /// to half a second.)
+    private func tapWasInterrupted() {
+        if case .idle = mode { return }
+        let down = CGEventSource.buttonState(.hidSystemState, button: .left)
+        let passedOn = CGEventSource.buttonState(.combinedSessionState, button: .left)
+        let held = pressIsSwallowed && down && !passedOn
+        snapLog("event tap interrupted, press \(held ? "continues" : "abandoned") "
+                + "(swallowed: \(pressIsSwallowed), button down: \(down), "
+                + "a mouse down passed on: \(passedOn))")
+        guard held else {
+            abandonPress()
+            return
+        }
+        // The modifier may have been released unseen: that cancels a resize.
+        flagsChanged(flags: CGEventSource.flagsState(.combinedSessionState))
     }
 
     /// End a press that will not get its mouse up. Windows skipped during a
     /// resize still get the last frame meant for them.
     private func abandonPress() {
         if !missedFrames.isEmpty { settleMissedFrames() }
+        // A tile dragged away is out of reach of later events: forget its place.
+        if case .body = mode, let target, layout.entries[target.windowID] != nil,
+           let (moved, resized) = displacement(of: target), moved || resized {
+            layout.remove(target.windowID)
+        }
         resetDrag()
     }
 
@@ -176,6 +204,19 @@ final class DragProcessor {
         let flags = event.flags
         switch type {
         case .leftMouseDown:
+            // A mouse down that waited for its answer (event times are on the
+            // uptime clock) may have gone on to an app meanwhile. The session's
+            // button state tells, see `tapWasInterrupted`: then it is the app's.
+            let age = ProcessInfo.processInfo.systemUptime - TimeInterval(event.timestamp) / 1_000_000_000
+            if age > 0.25, age < 60 {
+                let passedOn = CGEventSource.buttonState(.combinedSessionState, button: .left)
+                snapLog(String(format: "mouse down %.2f s old, a mouse down passed on: \(passedOn)", age))
+                if passedOn {
+                    abandonPress()
+                    mode = .passthrough
+                    return false
+                }
+            }
             return mouseDown(at: location, flags: flags)
         case .leftMouseDragged:
             return mouseDragged(to: location, flags: flags)
