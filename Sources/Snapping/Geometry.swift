@@ -27,6 +27,13 @@ enum Geometry {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID) ?? 0
     }
 
+    /// Radius of the system's rounded window corners. The centered-window
+    /// border and the diagonal corner cursor follow it.
+    static var windowCornerRadius: CGFloat {
+        if #available(macOS 26.0, *) { return 14 }
+        return 11
+    }
+
     /// Screen containing the point, with a nearest-screen fallback so the mouse
     /// never "falls between" displays.
     static func screen(containing point: CGPoint) -> NSScreen? {

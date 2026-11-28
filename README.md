@@ -31,10 +31,13 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.4.
   (quarters); the neighbor takes the complement.
 - **Gaps**: full gap at screen edges; each window leaves half a gap at shared
   internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
-- **Tiled marker** (on by default): a 2 pt dot in the window frame's own colour
-  at the top-left corner of every tiled window, set slightly outside the
-  rounded frame so it reads as part of it. Windows covered by another window
-  get no dot, and the marks hide during a drag.
+- **Window markers** (on by default): a 2 pt dot in the window frame's own
+  colour at the top-left corner of every tiled window, set slightly outside the
+  rounded frame so it reads as part of it, and a 2 pt outline in the same
+  colour around a centered window, set 2 pt clear of it and following the
+  system's rounded corners.
+  Windows covered by another window get no mark. A window loses its mark only
+  while it is actually being moved or resized; the others keep theirs.
 - **Adoption** (on by default): windows that are already sitting on a zone
   when Snapping starts — grid zones or the fill-screen target, within the
   adoption margin (default 4 pt) — are treated as tiled and aligned exactly to
@@ -60,14 +63,16 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.4.
   exchange regions on release.
 - **Takeover**: drag a free window onto a tiled window's interior — the tiled
   one becomes free at the dragged window's original position and size, and the
-  free one takes the region.
+  free one takes the region. When the dragged window was a centered one, the
+  tile that lands in the centre is brought to the front.
 - **Center**: modifier-double-click any window's title bar — tiled or free, it
   is enlarged to 80% of the screen (keeping the screen's proportions), centered
   on the work area and brought to the front. Double-click again undoes the
   centering: the window returns to the exact position and size it had just
   before (its tile, or its free frame).
 - **Center resize**: drag an edge of a centered window — it resizes about its
-  fixed center.
+  fixed center; a corner resizes both dimensions, following the diagonal
+  resize cursor out to the rounded corner.
 - **Edge snap-resize**: drag an edge of a free window — the dragged edge follows
   the corresponding edge of the highlighted landing zone, live.
 - **Drag away**: dragging a snapped window without the modifier detaches it;
@@ -126,7 +131,7 @@ The menu bar item contains:
 - **Quit Snapping** (⌘Q).
 
 Settings window options (each with a tooltip): launch at login, drag modifier,
-restore size when dragging away, show zone map while dragging, mark tiled
+restore size when dragging away, show zone map while dragging, mark managed
 windows, adopt windows
 already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
 window edges to zones (default off — free windows keep the app's native edge
@@ -157,6 +162,7 @@ menu-bar symbol is unchanged.
 | `SnapAllPlanner.swift` | which window takes which zone in Snap All |
 | `ZoneAdoption.swift` | which windows are already on a zone at start |
 | `TilingIndicator.swift` | the dot drawn on every tiled window |
+| `CenteredBorder.swift` | the outline drawn around a centered window |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
 | `PreviewHUD.swift` | active-target preview panel |

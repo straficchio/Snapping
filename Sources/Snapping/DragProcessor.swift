@@ -49,6 +49,7 @@ final class DragProcessor {
     private let hud = PreviewHUD()
     private let zoneMap = ZoneMapOverlay()
     private let tilingMarks = TilingIndicator()
+    private let centeredBorder = CenteredBorder()
     /// Redraws the tiled-window markers; nil until the tap is started.
     private var markTimer: Timer?
     // One tap instance for the lifetime of the processor: the tap callback
@@ -106,6 +107,7 @@ final class DragProcessor {
         markTimer?.invalidate()
         markTimer = nil
         tilingMarks.hide()
+        centeredBorder.hide()
         abandonPress()
     }
 
@@ -132,7 +134,7 @@ final class DragProcessor {
         layout.refreshFrames { self.windows.liveFrame(of: $0) }
         layout.resolveScreens()
         snapLog("displays changed: \(NSScreen.screens.count) display(s), \(layout.entries.count) tile(s) kept")
-        refreshTilingMarks()
+        refreshWindowMarks()
     }
 
     /// The active Space changed. Windows of the Space left behind are out of
@@ -153,7 +155,7 @@ final class DragProcessor {
             self.layout.resolveScreens()
             snapLog("space changed: \(self.layout.entries.count) tile(s) kept")
             self.adoptWindowsOnZones()
-            self.refreshTilingMarks()
+            self.refreshWindowMarks()
         }
     }
 
@@ -161,37 +163,70 @@ final class DragProcessor {
 
     private func startMarkTimer() {
         guard markTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.refreshTilingMarks()
+        // Mostly event-driven: the marks refresh after every press, adoption,
+        // Space and display change. This slow tick only catches windows that
+        // moved without a click (a keyboard minimize, for instance).
+        let timer = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
+            self?.refreshWindowMarks()
         }
-        timer.tolerance = 0.2
+        timer.tolerance = 5.0
         RunLoop.main.add(timer, forMode: .common)
         markTimer = timer
     }
 
-    /// Put a dot on every tiled window that is visible on this Space. A press
-    /// in progress hides the marks, because windows move without the registry
-    /// following every frame; a window covered by another gets no dot either.
-    private func refreshTilingMarks() {
-        guard settings.snappingEnabled, settings.markTiledWindows, case .idle = mode else {
+    /// Put a dot on every tiled window and a 2 pt outline around a centered
+    /// one, where they are visible on this Space. Windows whose frames are in
+    /// flux during a drag or resize lose their mark; the others keep theirs.
+    /// A window covered by another gets no mark either.
+    private func refreshWindowMarks() {
+        guard settings.snappingEnabled, settings.markTiledWindows else {
             tilingMarks.hide()
+            centeredBorder.hide()
             return
         }
-        let tiled = layout.entries.values.filter { $0.placement == .tiled }
-        guard !tiled.isEmpty else {
+        var hidden: Set<CGWindowID> = []
+        switch mode {
+        case .constrainedResize(_, let startFrames, _, _, _, _, _):
+            hidden.formUnion(startFrames.keys)
+        case .centerResize, .zoneEdgeResize:
+            if let target { hidden.insert(target.windowID) }
+        case .body:
+            // A window that is really being moved changes shape natively; a
+            // drag inside it (a selection, a file) does not.
+            if windowDragged, let target { hidden.insert(target.windowID) }
+        case .idle, .passthrough, .swallowing:
+            break
+        }
+        let tiled = layout.entries.values.filter {
+            $0.placement == .tiled && !hidden.contains($0.windowID)
+        }
+        let centered = layout.entries.values.filter {
+            $0.placement == .centered && !hidden.contains($0.windowID)
+        }
+        guard !tiled.isEmpty || !centered.isEmpty else {
             tilingMarks.hide()
+            centeredBorder.hide()
             return
         }
         let snapshot = windows.snapshot()
-        var centers: [CGPoint] = []
-        centers.reserveCapacity(tiled.count)
+        var marks: [(id: CGWindowID, center: CGPoint)] = []
+        marks.reserveCapacity(tiled.count)
         for entry in tiled {
             let point = TilingIndicator.dotCenter(for: entry.frame)
             guard !snapshot.isCoveredByOwnWindow(point),
                   snapshot.window(at: point)?.windowID == entry.windowID else { continue }
-            centers.append(point)
+            marks.append((entry.windowID, point))
         }
-        tilingMarks.show(centers)
+        var borders: [(id: CGWindowID, frame: CGRect)] = []
+        borders.reserveCapacity(centered.count)
+        for entry in centered {
+            let point = CGPoint(x: entry.frame.midX, y: entry.frame.midY)
+            guard !snapshot.isCoveredByOwnWindow(point),
+                  snapshot.window(at: point)?.windowID == entry.windowID else { continue }
+            borders.append((entry.windowID, entry.frame))
+        }
+        tilingMarks.show(marks)
+        centeredBorder.show(borders)
     }
 
     /// Center (or un-center) the window focused in the frontmost app.
@@ -461,6 +496,7 @@ final class DragProcessor {
                 dragActive = true
                 hud.hide()
                 zoneMap.hide()
+                refreshWindowMarks()   // the moving tiles lose their dots
                 return true   // swallow: suppress the native edge resize
             }
         }
@@ -626,6 +662,7 @@ final class DragProcessor {
                 let dy = location.y - startLocation.y
                 guard dx * dx + dy * dy > dragStartDistance * dragStartDistance else { return false }
                 dragActive = true
+                refreshWindowMarks()
             }
             if settings.modifier.isHeld(in: flags) {
                 noteIfDragged(target)
@@ -686,6 +723,7 @@ final class DragProcessor {
             layout.remove(target.windowID)
         }
         restoredThisDrag = true
+        refreshWindowMarks()
     }
 
     /// Whether the window has left the frame it had at mouse down, by the
@@ -705,6 +743,7 @@ final class DragProcessor {
     private func noteIfDragged(_ target: WindowInfo) {
         guard !windowDragged, let (moved, resized) = displacement(of: target) else { return }
         windowDragged = moved || resized
+        if windowDragged { refreshWindowMarks() }
     }
 
     private func flagsChanged(flags: CGEventFlags) {
@@ -891,6 +930,10 @@ final class DragProcessor {
         guard let b = layout.entries[otherID],
               let bAX = windows.axElement(pid: b.pid, windowID: otherID)
         else { return }
+        // Was the dragged window the centered one? Then the tile takes its
+        // place, and the window now in the centre is the one that should be
+        // on top.
+        let targetWasCentered = layout.entries[target.windowID]?.placement == .centered
         windows.setFrame(bAX, to: target.frame)
         layout.remove(otherID)
         windows.setFrame(ax, to: b.frame)
@@ -898,6 +941,9 @@ final class DragProcessor {
                                   frame: observedFrame(of: ax, requested: b.frame),
                                   originalFrame: detachedEntry?.originalFrame ?? target.frame,
                                   screenID: b.screenID))
+        if targetWasCentered {
+            windows.bringToFront(pid: b.pid, windowID: otherID)
+        }
     }
 
     private func centerWindow(_ entry: SnapEntry) {
@@ -919,22 +965,30 @@ final class DragProcessor {
         layout.register(updated)
         Haptics.levelChange()
         snapLog("centered #\(entry.windowID) at \(actual)")
+        refreshWindowMarks()
     }
 
     private func centerFreeWindow(_ info: WindowInfo) {
-        let frame = centeredFrame(around: info.frame)
+        let requested = centeredFrame(around: info.frame)
+        var actual = requested
         if let ax = windows.axElement(pid: info.pid, windowID: info.windowID) {
-            windows.setFrame(ax, to: frame)
+            windows.setFrame(ax, to: requested)
+            // The frame the window really took: rounding (and an app's own
+            // clamping) can leave it a point away from the request, and the
+            // markers and later seams must use where it is, not where it was
+            // sent.
+            actual = observedFrame(of: ax, requested: requested)
         }
         windows.bringToFront(pid: info.pid, windowID: info.windowID)
-        let screenID = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY))
+        let screenID = Geometry.screen(containing: CGPoint(x: actual.midX, y: actual.midY))
             .map(Geometry.screenNumber(of:)) ?? 0
         layout.register(SnapEntry(pid: info.pid, windowID: info.windowID,
-                                  frame: frame, originalFrame: info.frame,
+                                  frame: actual, originalFrame: info.frame,
                                   screenID: screenID, placement: .centered,
                                   centeredFrom: info.frame, centeredFromTiled: false))
         Haptics.levelChange()
-        snapLog("centered free #\(info.windowID) at \(frame) (from \(info.frame))")
+        snapLog("centered free #\(info.windowID) at \(actual) (from \(info.frame))")
+        refreshWindowMarks()
     }
 
     /// Double-click on a centered window: undo the centering — restore the
@@ -959,6 +1013,7 @@ final class DragProcessor {
         }
         windows.bringToFront(pid: entry.pid, windowID: entry.windowID)
         Haptics.levelChange()
+        refreshWindowMarks()
     }
 
     /// Assign every open window to the closest free landing zone on its screen
@@ -1007,6 +1062,7 @@ final class DragProcessor {
 
         Haptics.levelChange()
         snapLog("snap all: snapped \(snapped) of \(candidates.count) window(s)")
+        refreshWindowMarks()
     }
 
     /// Windows may already be sitting on a zone when the app starts: the
@@ -1061,7 +1117,7 @@ final class DragProcessor {
             adopted += 1
         }
         if adopted > 0 { snapLog("adopted \(adopted) window(s) already on a zone") }
-        refreshTilingMarks()
+        refreshWindowMarks()
     }
 
     // MARK: Resize helpers
@@ -1306,7 +1362,7 @@ final class DragProcessor {
         mode = .idle
         hud.hide()
         zoneMap.hide()
-        refreshTilingMarks()
+        refreshWindowMarks()
     }
 
     /// Restore the pre-snap size, anchored proportionally under the cursor so

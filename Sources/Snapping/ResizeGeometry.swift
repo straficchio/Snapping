@@ -18,9 +18,11 @@ enum Edge: Hashable {
 /// tested without windows.
 enum ResizeGeometry {
     /// Edges whose hot zone contains the point: at most one horizontal and one
-    /// vertical (a corner press yields both).
+    /// vertical. A corner press yields both when the pointer is on the
+    /// diagonal resize cursor, which follows the rounded corner: about 14 pt
+    /// along each edge and the border band around the corner arc. A press
+    /// farther inside the window is the normal arrow and yields none.
     static func edgeHits(in frame: CGRect, at p: CGPoint, band: CGFloat) -> [Edge] {
-        var edges: [Edge] = []
         let horizontal: [(Edge, CGFloat)] = [
             (.left, abs(p.x - frame.minX)),
             (.right, abs(p.x - frame.maxX)),
@@ -29,13 +31,35 @@ enum ResizeGeometry {
             (.top, abs(p.y - frame.minY)),
             (.bottom, abs(p.y - frame.maxY)),
         ]
-        if p.y >= frame.minY - band && p.y <= frame.maxY + band,
-           let (e, d) = horizontal.min(by: { $0.1 < $1.1 }), d <= band {
-            edges.append(e)
+        guard let h = horizontal.min(by: { $0.1 < $1.1 }),
+              let v = vertical.min(by: { $0.1 < $1.1 }) else { return [] }
+
+        let withinFrame = p.x >= frame.minX - band && p.x <= frame.maxX + band &&
+                          p.y >= frame.minY - band && p.y <= frame.maxY + band
+
+        // The system's diagonal cursor reaches about the corner radius along
+        // the edge from the corner, and covers the arc border.
+        let radius = Geometry.windowCornerRadius
+        let cornerExtent = radius
+        let arcBand: CGFloat = 6
+        let cornerX = h.0 == .left ? frame.minX + radius : frame.maxX - radius
+        let cornerY = v.0 == .top ? frame.minY + radius : frame.maxY - radius
+        let inQuadrant = (h.0 == .left ? p.x <= frame.minX + radius : p.x >= frame.maxX - radius)
+            && (v.0 == .top ? p.y <= frame.minY + radius : p.y >= frame.maxY - radius)
+        let nearArc = inQuadrant && abs(hypot(p.x - cornerX, p.y - cornerY) - radius) <= arcBand
+        let onCornerBorder = h.1 <= cornerExtent && v.1 <= cornerExtent &&
+                             (h.1 <= band || v.1 <= band)
+
+        if withinFrame, nearArc || onCornerBorder {
+            return [h.0, v.0]
         }
-        if p.x >= frame.minX - band && p.x <= frame.maxX + band,
-           let (e, d) = vertical.min(by: { $0.1 < $1.1 }), d <= band {
-            edges.append(e)
+
+        var edges: [Edge] = []
+        if p.y >= frame.minY - band && p.y <= frame.maxY + band, h.1 <= band {
+            edges.append(h.0)
+        }
+        if p.x >= frame.minX - band && p.x <= frame.maxX + band, v.1 <= band {
+            edges.append(v.0)
         }
         return edges
     }

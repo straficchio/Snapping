@@ -119,8 +119,8 @@ final class SettingsWindow {
         // Tiled-window markers
         let marks = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleMarks(_:)))
         marks.state = settings.markTiledWindows ? .on : .off
-        addRow(grid, "Mark Tiled Windows",
-               tooltip: "Show a small dot at the top-left corner of every tiled window.",
+        addRow(grid, "Mark Managed Windows",
+               tooltip: "Show a dot on every tiled window and a 2 pt border set 2 pt clear of the centered one.",
                control: marks)
 
         // Adopt windows already on a zone

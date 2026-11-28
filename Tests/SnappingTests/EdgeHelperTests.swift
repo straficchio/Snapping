@@ -28,6 +28,30 @@ final class EdgeHelperTests: XCTestCase {
         XCTAssertEqual(hits(300, 203, band: 2), [])
     }
 
+    /// The system's diagonal resize cursor follows the rounded corner and
+    /// reaches about 14 pt along each edge; the press must follow it.
+    func testTheDiagonalCursorZoneFollowsTheRoundedCorner() {
+        // The corner radius differs between macOS releases; the zone follows it.
+        let radius = Geometry.windowCornerRadius
+        func hits(_ dx: CGFloat, _ dy: CGFloat) -> [Edge] {
+            ResizeGeometry.edgeHits(in: frame, at: CGPoint(x: frame.minX + dx, y: frame.minY + dy), band: 5)
+        }
+        // Along the top edge the diagonal cursor reaches the corner radius.
+        XCTAssertEqual(hits(radius - 6, 0), [.left, .top])
+        XCTAssertEqual(hits(radius - 2, 0), [.left, .top])
+        XCTAssertEqual(hits(radius, 0), [.left, .top])
+        XCTAssertEqual(hits(radius + 2, 0), [.top])
+        // Same along the left edge.
+        XCTAssertEqual(hits(0, radius - 2), [.left, .top])
+        XCTAssertEqual(hits(0, radius + 2), [.left])
+        // On the rounded arc.
+        XCTAssertEqual(hits(radius - 6, radius - 6), [.left, .top])
+        // Deeper inside the window the cursor is the normal arrow.
+        XCTAssertEqual(hits(radius + 2, radius + 2), [])
+        // Past the corner, outside the frame, is not a resize.
+        XCTAssertEqual(hits(0, -8), [])
+    }
+
     func testEdgeDistanceAndCoordinate() {
         let p = CGPoint(x: 130, y: 260)
         XCTAssertEqual(ResizeGeometry.edgeDistance(frame, edge: .left, p: p), 30)
