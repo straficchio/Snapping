@@ -1,15 +1,20 @@
 # Snapping
 
-A macOS window-snapping and layout-management app. Hold a modifier of your
-choice while dragging any window: a translucent preview shows the region the
-window will snap to, updating live as you drag. Release to snap.
+A macOS window-snapping and layout-management app. Hold the modifier
+combination of your choice while dragging any window: a translucent preview
+shows the region the window will snap to, updating live as you drag. Release
+to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.5.
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.6.
 
 ## Mechanics
 
-- **Drag modifier** (default ⌘ Command, configurable): windows only snap while
-  it is held. Releasing it mid-drag cancels the preview.
+- **Drag modifier** (default ⌘ Command, any combination of ⌘⌃⌥⇧): windows
+  only snap while it is held. Releasing it mid-drag cancels the preview. Click
+  the control in Settings and press the keys to record a new combination.
+  By default any combination that contains the modifier triggers; **Strict
+  Modifier Matching** (off by default) requires exactly that combination, so
+  adding another ⌘⌃⌥⇧ key cancels the preview.
 - **Zone map** (off by default, optional): while dragging, all 18 snap targets
   (plus any void zones) are drawn as faint outlines (widths ⅓ / ½ / ⅔ ×
   left/right × top-half/bottom-half/full-height), with the active target
@@ -70,7 +75,9 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.5.
   is enlarged to 80% of the screen (keeping the screen's proportions), centered
   on the work area and brought to the front. Double-click again undoes the
   centering: the window returns to the exact position and size it had just
-  before (its tile, or its free frame).
+  before (its tile, or its free frame). Only one window is centred on a
+  display at a time: centring another sends the old centre back to its tile,
+  or swaps it with the new window when it had no tile.
 - **Center resize**: drag an edge of a centered window — it resizes about its
   fixed center; a corner resizes both dimensions, following the diagonal
   resize cursor out to the rounded corner.
@@ -106,9 +113,12 @@ swift test                # unit tests for the zone, layout and settings logic
 ```
 
 Pushing a `v*` tag (or running the **Build** workflow manually) produces an
-unsigned `.app` zip as a GitHub Actions artifact. `SKIP_SIGN=1` skips
-codesigning and writes to `.build/ci/`, so an unsigned build can never replace
-the locally signed bundle (the Accessibility grant is tied to its signature).
+unsigned `.app` zip as a GitHub Actions artifact. The release asset is then made
+locally from that artifact with `Scripts/publish_release.sh`: it signs the app
+with the Developer ID Application certificate, notarizes and staples it. The CI
+artifact itself stays unsigned. `SKIP_SIGN=1` skips codesigning and writes to
+`.build/ci/`, so an unsigned build can never replace the locally signed bundle
+(the Accessibility grant is tied to its signature).
 
 On first launch, grant the accessibility permission ("Device Control and Data
 Access" on recent macOS). The build script signs with a local development
@@ -128,15 +138,83 @@ branch**:
    after `v1.4`), check it out locally and bump the version on it.
 2. **Work there.** Fixes, additions and features all go on that branch. Push it
    to `origin` when asked; `main` is not touched.
-3. **Release.** When the cycle is done, squash the integration branch's commits
-   into one commit on `main` (`git merge --squash`), tag the result `vX.Y`, and
-   publish the GitHub release built by CI.
-4. **Clean up.** Delete the integration branch locally and on `origin`, then
-   start the next branch from the new `main`.
+3. **Release.** Run `Scripts/release.sh 1.6`. It pushes the integration branch,
+   squash-merges it onto `main` as one commit, tags `v1.6`, pushes `main` and the
+   tag, waits for the Build workflow, then signs, notarizes, staples and
+   publishes the release asset. `--dry-run` prints the plan without changing
+   anything; `--resume` finishes an existing tag after a failed workflow or an
+   interrupted publish.
+4. **Clean up.** Delete the integration branch locally (`git branch -D 1.6`) and
+   on `origin`, then start the next branch from the new `main`.
 
 The version on the integration branch is the version that will be released:
 `CFBundleShortVersionString` and `CFBundleVersion` in `Scripts/make_app.sh`, the
 fallback in `AppInfo.swift`, and the version line in this README.
+
+### Signing and notarizing a release
+
+CI only builds and tests the app; its artifact is unsigned. The release asset is
+signed locally, so the Developer ID certificate and the notary credentials never
+go to GitHub.
+
+Prerequisites (once):
+
+- A **Developer ID Application** certificate in the login keychain. The script
+  picks the first one; set `SIGN_IDENTITY` to choose another.
+- Notary credentials in a keychain profile named `snapping-notary` (or set
+  `NOTARY_PROFILE`). Use either an **app-specific password** or an App Store
+  Connect **API key**.
+
+  The app-specific password is generated (not your Apple ID password) at
+  appleid.apple.com → Sign-In and Security → App-Specific Passwords; two-factor
+  authentication must be on, and it is shown only once. Omit `--password` and
+  `notarytool` asks for it with a secure prompt:
+
+  ```sh
+  xcrun notarytool store-credentials snapping-notary \
+    --apple-id "you@example.com" --team-id "TEAMID"
+  ```
+
+  For an API key, create one in App Store Connect → Users and Access →
+  Integrations → App Store Connect API, download the `.p8` once, then:
+
+  ```sh
+  xcrun notarytool store-credentials snapping-notary \
+    --key /path/to/AuthKey_XXXXXXXXXX.p8 \
+    --key-id XXXXXXXXXX --issuer "TEAM-API-ISSUER-UUID"
+  ```
+
+  The issuer is omitted for an Individual API key. The key's contents are
+  copied into the Keychain item, so the `.p8` can be deleted afterwards; it is
+  needed again only to set up another Mac.
+- `gh` authenticated for the repository.
+
+`Scripts/release.sh` runs this step automatically. To redo only the publish step
+for an existing tag after, say, a notarization failure:
+
+```sh
+Scripts/publish_release.sh v1.6
+```
+
+Pass a notes file (`Scripts/publish_release.sh v1.6 release-notes.md`) to
+control the text; without one, the new release gets GitHub-generated notes.
+
+The script:
+
+- finds the newest successful Build run for the tag and checks that its commit
+  is the tag;
+- downloads the `Snapping-vX.Y` artifact and checks the bundle identifier and
+  version;
+- signs with `Developer ID Application` using `--options runtime --timestamp`;
+- submits the app to the notary service, waits, staples and validates it, then
+  checks it with `spctl`;
+- zips it with `ditto` and creates the release, or replaces the existing asset.
+  A new release gets generated notes unless a file is supplied; an existing
+  release keeps its notes unless a file is supplied.
+
+Release notes for a signed build should say the app is signed, notarized and
+stapled; the old “Open Anyway” step no longer applies. Users still grant
+Accessibility on first launch.
 
 ## Menu and settings
 
@@ -153,8 +231,9 @@ The menu bar item contains:
   on demand.
 - **Quit Snapping** (⌘Q).
 
-Settings window options (each with a tooltip): launch at login, drag modifier,
-restore size when dragging away, show zone map while dragging, mark managed
+Settings window options (each with a tooltip): launch at login, drag modifier
+(click and press the keys), strict modifier matching (default off — any
+combination containing the modifier triggers), restore size when dragging away, show zone map while dragging, mark managed
 windows, adopt windows
 already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
 window edges to zones (default off — free windows keep the app's native edge
@@ -188,6 +267,7 @@ menu-bar symbol is unchanged.
 | `CenteredBorder.swift` | the outline drawn around a centered window |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
+| `CenterEviction.swift` | which window leaves the centre when another is centred |
 | `PreviewHUD.swift` | active-target preview panel |
 | `ZoneMapOverlay.swift` | full-screen faint zone map |
 | `WindowSystem.swift` | CGWindowList discovery + AX frame control |

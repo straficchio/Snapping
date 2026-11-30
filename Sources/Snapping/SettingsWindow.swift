@@ -71,17 +71,22 @@ final class SettingsWindow {
                control: launch)
 
         // Drag modifier
-        let modifier = NSPopUpButton()
-        for m in DragModifier.allCases {
-            modifier.addItem(withTitle: m.label)
-            modifier.lastItem?.representedObject = m.rawValue
+        let modifier = ModifierRecorder()
+        modifier.modifier = settings.modifier
+        modifier.onChange = { [weak self] modifier in
+            self?.settings.modifier = modifier
+            self?.modifierChanged?()
         }
-        modifier.selectItem(withTitle: settings.modifier.label)
-        modifier.target = self
-        modifier.action = #selector(pickModifier(_:))
         addRow(grid, "Drag Modifier",
-               tooltip: "Hold this key while dragging a window to reveal the snap targets.",
+               tooltip: "Hold these keys while dragging a window to reveal the snap targets. Click, then press the keys to change them.",
                control: modifier)
+
+        let strictModifier = NSButton(checkboxWithTitle: "", target: self,
+                                      action: #selector(toggleStrictModifier(_:)))
+        strictModifier.state = settings.strictModifierMatching ? .on : .off
+        addRow(grid, "Strict Modifier Matching",
+               tooltip: "Trigger snapping only when exactly these keys are held. Off: any combination that includes them triggers.",
+               control: strictModifier)
 
         // Shortcuts
         let snapAll = ShortcutRecorder()
@@ -189,7 +194,7 @@ final class SettingsWindow {
             grid.column(at: 0).xPlacement = .trailing
             // Let every control (including the shortcut buttons) fill the
             // control column, so their right edges line up with the widest
-            // control (the drag-modifier popup).
+            // control (the shortcut buttons and modifier recorder).
             grid.column(at: 1).xPlacement = .fill
         }
 
@@ -268,15 +273,12 @@ final class SettingsWindow {
         }
     }
 
-    @objc private func pickModifier(_ sender: NSPopUpButton) {
-        guard let raw = sender.selectedItem?.representedObject as? String,
-              let modifier = DragModifier(rawValue: raw) else { return }
-        settings.modifier = modifier
-        modifierChanged?()
-    }
-
     @objc private func toggleRestore(_ sender: NSButton) {
         settings.restoreOnUnsnap = sender.state == .on
+    }
+
+    @objc private func toggleStrictModifier(_ sender: NSButton) {
+        settings.strictModifierMatching = sender.state == .on
     }
 
     @objc private func toggleZoneMap(_ sender: NSButton) {
@@ -332,11 +334,14 @@ final class ShortcutRecorder: NSButton {
     /// Only one recorder captures keys at a time.
     private static weak var active: ShortcutRecorder?
 
+    /// Stop another recorder (e.g. the modifier recorder) that is capturing.
+    static func stopActive() { active?.stopRecording() }
+
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         bezelStyle = .rounded
-        font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        font = .systemFont(ofSize: NSFont.systemFontSize)
         target = self
         action = #selector(beginRecording)
         widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
@@ -352,6 +357,7 @@ final class ShortcutRecorder: NSButton {
     @objc private func beginRecording() {
         guard monitor == nil else { return }
         Self.active?.stopRecording()
+        ModifierRecorder.stopActive()
         Self.active = self
         // Keys only arrive while the window is key, and losing key status is
         // what ends a recording nobody finished.
@@ -411,6 +417,112 @@ final class ShortcutRecorder: NSButton {
         if Self.active === self { Self.active = nil }
         updateTitle()
         if wasRecording { onRecordingChanged?(false) }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { stopRecording() }
+    }
+}
+
+/// Button that records the drag modifier: click, then press the modifier
+/// keys. Any non-empty combination of ⌘⌃⌥⇧ can be captured; the keys may be
+/// pressed together or one after the other, and the recording ends when they
+/// are all released.
+final class ModifierRecorder: NSButton {
+    var modifier: DragModifier = .defaultValue {
+        didSet { updateTitle() }
+    }
+    var onChange: ((DragModifier) -> Void)?
+
+    private var monitor: Any?
+    private var windowObservers: [NSObjectProtocol] = []
+    /// Only one recorder captures keys at a time.
+    private static weak var active: ModifierRecorder?
+    private var captured: CGEventFlags = []
+
+    /// Stop another recorder (e.g. a shortcut recorder) that is capturing.
+    static func stopActive() { active?.stopRecording() }
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        bezelStyle = .rounded
+        font = .systemFont(ofSize: NSFont.systemFontSize)
+        target = self
+        action = #selector(beginRecording)
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        updateTitle()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func updateTitle() {
+        title = modifier.symbols
+    }
+
+    @objc private func beginRecording() {
+        guard monitor == nil else { return }
+        ShortcutRecorder.stopActive()
+        Self.active?.stopRecording()
+        Self.active = self
+        // Modifiers only arrive while the window is key, and losing key status
+        // is what ends a recording nobody finished.
+        if let window {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKey()
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                windowObservers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: window, queue: .main
+                ) { [weak self] _ in self?.stopRecording() })
+            }
+        }
+        // Also covers a window that never became key.
+        windowObservers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.stopRecording() })
+        captured = []
+        title = "Press modifier…"
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+            guard let self else { return event }
+            if event.type == .keyDown {
+                if event.keyCode == kVK_Escape { self.stopRecording() }
+                return nil   // consume keys while recording
+            }
+            self.capture(event)
+            return nil
+        }
+    }
+
+    private func capture(_ event: NSEvent) {
+        let flags = event.modifierFlags.intersection(Shortcut.supportedModifiers)
+        let supported = CGEventFlags(rawValue: UInt64(flags.rawValue))
+            .intersection(DragModifier.supported)
+        if !supported.isEmpty {
+            captured.formUnion(supported)
+            title = DragModifier(flags: captured)?.symbols ?? "Press modifier…"
+        } else if !captured.isEmpty {
+            finishRecording()
+        }
+    }
+
+    private func finishRecording() {
+        guard let recorded = DragModifier(flags: captured) else {
+            stopRecording()
+            return
+        }
+        stopRecording()
+        modifier = recorded
+        onChange?(recorded)
+    }
+
+    private func stopRecording() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        windowObservers.forEach(NotificationCenter.default.removeObserver)
+        windowObservers.removeAll()
+        if Self.active === self { Self.active = nil }
+        updateTitle()
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

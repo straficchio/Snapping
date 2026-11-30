@@ -5,18 +5,73 @@ import XCTest
 
 final class DragModifierTests: XCTestCase {
     func testHeldRequiresAllFlagsAndAllowsExtras() {
-        let m = DragModifier.controlOption
+        let m = DragModifier(flags: [.maskControl, .maskAlternate])!
         XCTAssertTrue(m.isHeld(in: [.maskControl, .maskAlternate]))
         XCTAssertTrue(m.isHeld(in: [.maskControl, .maskAlternate, .maskShift, .maskAlphaShift]))
         XCTAssertFalse(m.isHeld(in: [.maskControl]))
         XCTAssertFalse(m.isHeld(in: []))
     }
 
-    func testEveryCaseHasDistinctFlagsAndLabel() {
-        XCTAssertEqual(DragModifier.allCases.count, 8)
-        XCTAssertEqual(Set(DragModifier.allCases.map(\.requiredFlags.rawValue)).count, 8)
-        XCTAssertEqual(Set(DragModifier.allCases.map(\.label)).count, 8)
-        for m in DragModifier.allCases { XCTAssertEqual(DragModifier(rawValue: m.rawValue), m) }
+    func testStrictHeldRequiresExactlyTheSupportedFlags() {
+        let m = DragModifier(flags: [.maskControl, .maskAlternate])!
+        XCTAssertTrue(m.isHeld(in: [.maskControl, .maskAlternate], strict: true))
+        // Unrelated bits such as Caps Lock and the non-coalesced marker do not
+        // count against a strict match.
+        XCTAssertTrue(m.isHeld(in: [.maskControl, .maskAlternate, .maskAlphaShift], strict: true))
+        XCTAssertTrue(m.isHeld(in: [.maskControl, .maskAlternate, .maskNonCoalesced], strict: true))
+        XCTAssertFalse(m.isHeld(in: [.maskControl, .maskAlternate, .maskShift], strict: true))
+        XCTAssertFalse(m.isHeld(in: [.maskControl, .maskAlternate, .maskCommand], strict: true))
+        XCTAssertFalse(m.isHeld(in: [.maskControl], strict: true))
+        XCTAssertFalse(m.isHeld(in: [.maskControl, .maskAlternate, .maskCommand, .maskShift], strict: true))
+    }
+
+    func testNonStrictMatchingIsTheDefault() {
+        let m = DragModifier(flags: .maskCommand)!
+        XCTAssertTrue(m.isHeld(in: [.maskCommand, .maskShift]))
+        XCTAssertTrue(m.isHeld(in: [.maskCommand, .maskShift], strict: false))
+    }
+
+    func testAnyNonEmptySupportedCombinationIsValid() {
+        let all: [CGEventFlags] = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
+        for mask in 1...15 {
+            var flags: CGEventFlags = []
+            for (index, flag) in all.enumerated() where mask & (1 << index) != 0 {
+                flags.insert(flag)
+            }
+            XCTAssertNotNil(DragModifier(flags: flags), "\(flags)")
+        }
+        XCTAssertNil(DragModifier(flags: []))
+        XCTAssertNil(DragModifier(flags: .maskAlphaShift))
+        XCTAssertNil(DragModifier(flags: [.maskAlphaShift, .maskSecondaryFn]))
+    }
+
+    func testSymbols() {
+        XCTAssertEqual(DragModifier.defaultValue.symbols, "⌘")
+        let controlOption = DragModifier(flags: [.maskControl, .maskAlternate])!
+        XCTAssertEqual(controlOption.symbols, "⌃⌥")
+        XCTAssertTrue(controlOption.includesOption)
+        XCTAssertFalse(DragModifier.defaultValue.includesOption)
+        XCTAssertEqual(DragModifier(flags: [.maskCommand, .maskShift])!.symbols, "⇧⌘")
+    }
+
+    func testAnyOptionCombinationConflictsWithTheTilingAccelerator() {
+        for flags: CGEventFlags in [[.maskAlternate],
+                                    [.maskControl, .maskAlternate],
+                                    [.maskCommand, .maskAlternate],
+                                    [.maskShift, .maskAlternate],
+                                    [.maskControl, .maskCommand, .maskAlternate]] {
+            XCTAssertTrue(DragModifier(flags: flags)!.includesOption, "\(flags)")
+        }
+        XCTAssertFalse(DragModifier.defaultValue.includesOption)
+    }
+
+    func testLegacyRawValuesMapToTheSameCombination() {
+        XCTAssertEqual(DragModifier(legacy: "command"), .defaultValue)
+        XCTAssertEqual(DragModifier(legacy: "commandOption"),
+                       DragModifier(flags: [.maskCommand, .maskAlternate]))
+        XCTAssertEqual(DragModifier(legacy: "controlShift"),
+                       DragModifier(flags: [.maskControl, .maskShift]))
+        XCTAssertNil(DragModifier(legacy: "hyper"))
     }
 }
 
@@ -69,7 +124,8 @@ final class SettingsTests: XCTestCase {
     }
 
     func testRegisteredDefaults() {
-        XCTAssertEqual(settings.modifier, .command)
+        XCTAssertEqual(settings.modifier, .defaultValue)
+        XCTAssertFalse(settings.strictModifierMatching)
         XCTAssertTrue(settings.restoreOnUnsnap)
         XCTAssertEqual(settings.gap, 8)
         XCTAssertFalse(settings.showZoneMap)
@@ -128,7 +184,26 @@ final class SettingsTests: XCTestCase {
 
     func testUnknownModifierFallsBackToTheDefault() {
         defaults.set("hyper", forKey: "dragModifier")
-        XCTAssertEqual(settings.modifier, .command)
+        XCTAssertEqual(settings.modifier, .defaultValue)
+    }
+
+    func testStrictModifierMatchingRoundTrip() {
+        settings.modifier = DragModifier(flags: .maskCommand)!
+        settings.strictModifierMatching = true
+        XCTAssertTrue(settings.strictModifierMatching)
+        XCTAssertTrue(settings.isDragModifierHeld(in: [.maskCommand]))
+        XCTAssertFalse(settings.isDragModifierHeld(in: [.maskCommand, .maskShift]))
+        settings.strictModifierMatching = false
+        XCTAssertTrue(settings.isDragModifierHeld(in: [.maskCommand, .maskShift]))
+    }
+
+    func testModifierRoundTripAndLegacyStorage() {
+        let custom = DragModifier(flags: [.maskControl, .maskCommand])!
+        settings.modifier = custom
+        XCTAssertEqual(settings.modifier, custom)
+        // A value written by the old fixed list still reads.
+        defaults.set("commandOption", forKey: "dragModifier")
+        XCTAssertEqual(settings.modifier, DragModifier(flags: [.maskCommand, .maskAlternate]))
     }
 
     func testShortcutFallsBackToTheDefaultWhenUnset() {

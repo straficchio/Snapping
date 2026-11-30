@@ -1,58 +1,68 @@
 import AppKit
 import CoreGraphics
 
-/// Modifier that arms snapping while a window is being dragged.
-/// The "drag modifier": plain Option conflicts with macOS Sequoia's
-/// built-in tiling, so pairs are offered as defaults.
-enum DragModifier: String, CaseIterable {
-    case option, control, shift, command
-    case controlOption, commandOption, controlShift, commandShift
+/// Modifier combination that arms snapping while a window is being dragged.
+/// Any non-empty subset of ⌘⌃⌥⇧ can be recorded, so the setting is not tied
+/// to a fixed list.
+struct DragModifier: Equatable {
+    static let supported: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
 
-    var requiredFlags: CGEventFlags {
-        switch self {
-        case .option:        return .maskAlternate
-        case .control:       return .maskControl
-        case .shift:         return .maskShift
-        case .command:       return .maskCommand
-        case .controlOption: return [.maskControl, .maskAlternate]
-        case .commandOption: return [.maskCommand, .maskAlternate]
-        case .controlShift:  return [.maskControl, .maskShift]
-        case .commandShift:  return [.maskCommand, .maskShift]
+    let flags: CGEventFlags
+
+    init?(flags: CGEventFlags) {
+        let supported = flags.intersection(Self.supported)
+        guard !supported.isEmpty else { return nil }
+        self.flags = supported
+    }
+
+    private init(uncheckedFlags: CGEventFlags) {
+        flags = uncheckedFlags
+    }
+
+    /// The old preference stored one of a fixed set of raw strings; read it
+    /// once so existing users keep their choice.
+    init?(legacy: String) {
+        switch legacy {
+        case "option":        flags = .maskAlternate
+        case "control":       flags = .maskControl
+        case "shift":         flags = .maskShift
+        case "command":       flags = .maskCommand
+        case "controlOption": flags = [.maskControl, .maskAlternate]
+        case "commandOption": flags = [.maskCommand, .maskAlternate]
+        case "controlShift":  flags = [.maskControl, .maskShift]
+        case "commandShift":  flags = [.maskCommand, .maskShift]
+        default: return nil
         }
     }
 
-    var label: String {
-        switch self {
-        case .option:        return "⌥ Option"
-        case .control:       return "⌃ Control"
-        case .shift:         return "⇧ Shift"
-        case .command:       return "⌘ Command"
-        case .controlOption: return "⌃⌥ Control-Option"
-        case .commandOption: return "⌘⌥ Command-Option"
-        case .controlShift:  return "⌃⇧ Control-Shift"
-        case .commandShift:  return "⌘⇧ Command-Shift"
-        }
-    }
+    static let defaultValue = DragModifier(uncheckedFlags: .maskCommand)
 
-    func isHeld(in flags: CGEventFlags) -> Bool {
-        flags.contains(requiredFlags)
+    /// Non-strict (the default) matches any combination that contains these
+    /// flags; strict matches only the recorded combination, ignoring unrelated
+    /// bits such as Caps Lock.
+    func isHeld(in flags: CGEventFlags, strict: Bool = false) -> Bool {
+        if strict {
+            return flags.intersection(Self.supported) == self.flags
+        }
+        return flags.contains(self.flags)
     }
 
     /// Whether this modifier involves Option (which can collide with macOS's
     /// "Hold option key while dragging windows to tile" setting).
     var includesOption: Bool {
-        requiredFlags.contains(.maskAlternate)
+        flags.contains(.maskAlternate)
     }
 
     /// Compact symbol form for the custom menu hint, e.g. "⌃⌥".
     var symbols: String {
         var s = ""
-        if requiredFlags.contains(.maskControl) { s += "⌃" }
-        if requiredFlags.contains(.maskAlternate) { s += "⌥" }
-        if requiredFlags.contains(.maskShift) { s += "⇧" }
-        if requiredFlags.contains(.maskCommand) { s += "⌘" }
+        if flags.contains(.maskControl) { s += "⌃" }
+        if flags.contains(.maskAlternate) { s += "⌥" }
+        if flags.contains(.maskShift) { s += "⇧" }
+        if flags.contains(.maskCommand) { s += "⌘" }
         return s
     }
+
 }
 
 /// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
@@ -62,6 +72,7 @@ final class Settings {
 
     private enum Key {
         static let modifier = "dragModifier"
+        static let strictModifier = "strictModifierMatching"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
         static let showZoneMap = "showZoneMap"
@@ -76,7 +87,8 @@ final class Settings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
-            Key.modifier: DragModifier.command.rawValue,
+            Key.modifier: Int(DragModifier.defaultValue.flags.rawValue),
+            Key.strictModifier: false,
             Key.restore: true,
             Key.gap: 8.0,
             Key.showZoneMap: false,
@@ -96,8 +108,30 @@ final class Settings {
     }
 
     var modifier: DragModifier {
-        get { DragModifier(rawValue: defaults.string(forKey: Key.modifier) ?? "") ?? .command }
-        set { defaults.set(newValue.rawValue, forKey: Key.modifier) }
+        get {
+            let stored = defaults.object(forKey: Key.modifier)
+            if let legacy = stored as? String, let modifier = DragModifier(legacy: legacy) {
+                return modifier
+            }
+            if let number = stored as? NSNumber,
+               let modifier = DragModifier(flags: CGEventFlags(rawValue: number.uint64Value)) {
+                return modifier
+            }
+            return .defaultValue
+        }
+        set { defaults.set(Int(newValue.flags.rawValue), forKey: Key.modifier) }
+    }
+
+    /// Require the drag modifier to match exactly: holding an extra ⌘⌃⌥⇧ key
+    /// does not arm snapping. Off by default, where any superset works.
+    var strictModifierMatching: Bool {
+        get { defaults.bool(forKey: Key.strictModifier) }
+        set { defaults.set(newValue, forKey: Key.strictModifier) }
+    }
+
+    /// Whether the configured drag modifier is held, honouring strict matching.
+    func isDragModifierHeld(in flags: CGEventFlags) -> Bool {
+        modifier.isHeld(in: flags, strict: strictModifierMatching)
     }
 
     var restoreOnUnsnap: Bool {

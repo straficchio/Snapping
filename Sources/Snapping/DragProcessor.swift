@@ -297,15 +297,98 @@ final class DragProcessor {
             snapLog("bring to center: #\(info.windowID) is a dialog, panel or full screen")
             return
         }
+        // Capture the target's old place before it moves: the previous
+        // centre may need it, and its own un-centre must not overlap.
+        let screen = Geometry.screen(containing: CGPoint(x: info.frame.midX, y: info.frame.midY))
+        let screenID = screen.map(Geometry.screenNumber(of:)) ?? 0
+        let targetPlace = layout.entries[info.windowID]?.frame ?? info.frame
+        let targetWasTiled = layout.isTiled(info.windowID)
+
         if let entry = layout.entries[info.windowID] {
             if entry.placement == .centered {
                 restoreExact(entry)
-            } else {
-                centerWindow(entry)
+                return
             }
+            centerWindow(entry)
         } else {
             centerFreeWindow(info)
         }
+        evictCentered(on: screenID, except: info.windowID,
+                      targetPlace: targetPlace, targetWasTiled: targetWasTiled)
+    }
+
+    /// Only one window is centred on a display. When another one is centred,
+    /// the old centre goes back to its tile if that tile is free, or takes
+    /// the new window's old place if it has none. Runs after the target has
+    /// moved, so its old tile is free to take.
+    private func evictCentered(on screenID: CGDirectDisplayID,
+                               except targetID: CGWindowID,
+                               targetPlace: CGRect,
+                               targetWasTiled: Bool) {
+        let oldCenters = layout.entries.values
+            .filter { $0.placement == .centered && $0.screenID == screenID && $0.windowID != targetID }
+            .sorted { $0.windowID < $1.windowID }
+        var canSwap = true
+        for center in oldCenters {
+            guard let ax = windows.axElement(pid: center.pid, windowID: center.windowID) else {
+                forget(center.windowID)   // the window is gone; drop the stale centre
+                continue
+            }
+            let occupied = layout.entries.values
+                .filter { $0.placement == .tiled && $0.windowID != center.windowID }
+                .map(\.frame)
+            switch CenterEviction.action(for: center, targetWasTiled: targetWasTiled,
+                                         canSwap: canSwap, occupiedTiles: occupied) {
+            case .restoreToTile(let tile):
+                move(center, ax: ax, to: tile, placement: .tiled)
+                snapLog("center: restored #\(center.windowID) to its tile")
+            case .swapIntoTargetPlace:
+                move(center, ax: ax, to: targetPlace, placement: .tiled)
+                clearCenterOrigin(of: targetID)
+                canSwap = false
+                snapLog("center: swapped #\(center.windowID) into #\(targetID)'s place")
+            case .freeAt(let frame):
+                windows.setFrame(ax, to: frame)
+                forget(center.windowID)
+                snapLog("center: freed #\(center.windowID) at \(frame)")
+            }
+        }
+        // The normal restore can also leave the target's old place occupied
+        // (its old tile may be the old centre's tile). Then un-centring must
+        // not return it there.
+        if let target = layout.entries[targetID], target.placement == .centered,
+           let origin = target.centeredFrom,
+           layout.entries.values.contains(where: {
+               $0.placement == .tiled && $0.windowID != targetID &&
+               ZoneAdoption.edgeDistance($0.frame, origin) <= 2
+           }) {
+            clearCenterOrigin(of: targetID)
+        }
+        refreshWindowMarks()
+    }
+
+    /// Move a window and record it as tiled at the frame it really took.
+    private func move(_ entry: SnapEntry, ax: AXUIElement,
+                      to frame: CGRect, placement: Placement) {
+        windows.setFrame(ax, to: frame)
+        var updated = entry
+        updated.frame = observedFrame(of: ax, requested: frame)
+        updated.placement = placement
+        updated.centeredFrom = nil
+        updated.centeredFromTiled = false
+        updated.screenID = Geometry.screen(
+            containing: CGPoint(x: updated.frame.midX, y: updated.frame.midY))
+            .map(Geometry.screenNumber(of:)) ?? entry.screenID
+        layout.register(updated)
+    }
+
+    /// Forget where the target was, so a later un-centre frees it at its
+    /// pre-snap frame instead of moving it onto the old centre.
+    private func clearCenterOrigin(of id: CGWindowID) {
+        guard var entry = layout.entries[id], entry.placement == .centered else { return }
+        entry.centeredFrom = nil
+        entry.centeredFromTiled = false
+        layout.register(entry)
     }
 
     var isRunning: Bool { tap.isRunning }
@@ -439,7 +522,7 @@ final class DragProcessor {
         mode = .idle
         // A press over no window prunes only with the modifier, where a seam
         // press may be about to use the layout.
-        if !layout.entries.isEmpty, target != nil || settings.modifier.isHeld(in: flags) {
+        if !layout.entries.isEmpty, target != nil || settings.isDragModifierHeld(in: flags) {
             layout.prune(liveIDs: snapshot.liveIDs)
         }
         windows.pruneCache(liveIDs: snapshot.liveIDs)
@@ -451,7 +534,7 @@ final class DragProcessor {
             return false
         }
 
-        let modifierHeld = settings.modifier.isHeld(in: flags)
+        let modifierHeld = settings.isDragModifierHeld(in: flags)
 
         // Modifier-double-click on a title bar (but not on an edge — an edge
         // double-click snaps the boundary instead, see below).
@@ -734,7 +817,7 @@ final class DragProcessor {
                 dragActive = true
                 refreshWindowMarks()
             }
-            if settings.modifier.isHeld(in: flags) {
+            if settings.isDragModifierHeld(in: flags) {
                 noteIfDragged(target, throttled: true)
                 // No preview for a drag inside the window (a file, a selection).
                 guard windowDragged else {
@@ -822,7 +905,7 @@ final class DragProcessor {
     }
 
     private func flagsChanged(flags: CGEventFlags) {
-        guard !settings.modifier.isHeld(in: flags) else { return }
+        guard !settings.isDragModifierHeld(in: flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
             dropPostponedResize()
@@ -899,7 +982,7 @@ final class DragProcessor {
         // be an ordinary key (Command): a drag inside a window's content,
         // of a file or a selection, must not snap the window it started in.
         // A drag made in one jump only shows as a move now: look once more.
-        if previewWithheld, settings.modifier.isHeld(in: flags), let target {
+        if previewWithheld, settings.isDragModifierHeld(in: flags), let target {
             noteIfDragged(target)
             if windowDragged, candidate == nil {
                 candidate = Zones.candidate(at: location, draggedID: target.windowID,
@@ -907,9 +990,9 @@ final class DragProcessor {
                                             layout: layout, settings: settings)
             }
         }
-        let dragged = settings.modifier.isHeld(in: flags) && windowDragged
+        let dragged = settings.isDragModifierHeld(in: flags) && windowDragged
         guard let target,
-              settings.modifier.isHeld(in: flags),
+              settings.isDragModifierHeld(in: flags),
               let candidate,
               dragged,
               let ax = axElement(for: target)
@@ -917,7 +1000,7 @@ final class DragProcessor {
             // A plain click is not worth a line: log only a press that
             // actually dragged or previewed a zone.
             if dragActive || previewWithheld {
-                snapLog("mouseUp no-commit (modifierHeld=\(settings.modifier.isHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
+                snapLog("mouseUp no-commit (modifierHeld=\(settings.isDragModifierHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
             }
             // The move may not have shown during the drag: a single jump, or
             // the modifier released just before the button.
