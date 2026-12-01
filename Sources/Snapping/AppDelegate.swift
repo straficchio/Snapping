@@ -27,6 +27,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.shortcutsChanged = { [weak self] in self?.registerHotKeys() }
         settingsWindow.modifierChanged = { [weak self] in self?.checkSystemTilingConflicts() }
         settingsWindow.marksChanged = { [weak self] in self?.processor.refreshWindowMarks() }
+        settingsWindow.displayLayoutChanged = { [weak self] in
+            self?.processor.displayLayoutSettingChanged()
+        }
         settingsWindow.recordingChanged = { [weak self] recording in
             guard let self else { return }
             let wasRecording = recordingCount > 0

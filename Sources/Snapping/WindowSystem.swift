@@ -155,9 +155,11 @@ final class WindowSystem {
 
     // MARK: Accessibility
 
-    func axElement(pid: pid_t, windowID: CGWindowID) -> AXUIElement? {
+    func axElement(pid: pid_t, windowID: CGWindowID, timeout: Float? = nil) -> AXUIElement? {
         if let cached = axCache[windowID] { return cached }
         let app = AXUIElementCreateApplication(pid)
+        if let timeout { AXUIElementSetMessagingTimeout(app, timeout) }
+        defer { if timeout != nil { AXUIElementSetMessagingTimeout(app, 0) } }
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let windows = value as? [AXUIElement]
@@ -207,7 +209,10 @@ final class WindowSystem {
     /// - with `stopAtTimeout` (drag events) nothing more is sent after that
     ///   first write, and the caller sends the final frame once, later.
     @discardableResult
-    func setFrame(_ ax: AXUIElement, to frame: CGRect, stopAtTimeout: Bool = false) -> FrameResult {
+    func setFrame(_ ax: AXUIElement, to frame: CGRect, stopAtTimeout: Bool = false,
+                  timeout: Float? = nil) -> FrameResult {
+        if let timeout { AXUIElementSetMessagingTimeout(ax, timeout) }
+        defer { if timeout != nil { AXUIElementSetMessagingTimeout(ax, 0) } }
         var origin = frame.origin
         var size = frame.size
         var errors: [AXError] = []
@@ -230,6 +235,13 @@ final class WindowSystem {
         if errors.contains(.cannotComplete) { return .unresponsive }
         if errors.contains(.invalidUIElement) { return .invalid }
         return errors.allSatisfy { $0 == .success } ? .applied : .refused
+    }
+
+    /// Put a frame back after a cancelled resize. This runs on the event-tap
+    /// callback's path, so a hung app may hold input for only 50 ms, and the
+    /// frame is sent once without a read-back.
+    func restoreFrame(_ ax: AXUIElement, to frame: CGRect) {
+        _ = setFrame(ax, to: frame, stopAtTimeout: true, timeout: 0.05)
     }
 
     // MARK: Foreground

@@ -82,6 +82,7 @@ final class Settings {
         static let adoptTolerance = "adoptTolerance"
         static let debugLogging = "debugLogging"
         static let markTiledWindows = "markTiledWindows"
+        static let restoreDisplayLayouts = "restoreDisplayLayouts"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -98,6 +99,7 @@ final class Settings {
             Key.adoptTolerance: 4.0,
             Key.debugLogging: false,
             Key.markTiledWindows: true,
+            Key.restoreDisplayLayouts: true,
         ])
     }
 
@@ -184,6 +186,14 @@ final class Settings {
     var markTiledWindows: Bool {
         get { defaults.bool(forKey: Key.markTiledWindows) }
         set { defaults.set(newValue, forKey: Key.markTiledWindows) }
+    }
+
+    /// Remember the tiled layout of each (display set, Space) and restore it
+    /// when the display set returns. On by default: only windows that were
+    /// already tiled move, and the setting can be turned off.
+    var restoreDisplayLayouts: Bool {
+        get { defaults.bool(forKey: Key.restoreDisplayLayouts) }
+        set { defaults.set(newValue, forKey: Key.restoreDisplayLayouts) }
     }
 
     /// Stored values can be edited outside the app: keep lengths finite and

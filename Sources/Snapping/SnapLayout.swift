@@ -24,8 +24,16 @@ struct SnapEntry {
 /// Regions are what split candidates operate on, and neighbors are resized
 /// when a region is split or a shared edge is dragged.
 final class SnapLayout {
+    /// Called for every change to the registry, so the display-layout memory
+    /// can record the tiled windows. The receiver coalesces the calls: during
+    /// a drag they arrive once per mouse event.
+    var onChange: (() -> Void)?
+
     private(set) var entries: [CGWindowID: SnapEntry] = [:] {
-        didSet { voidCache.removeAll() }
+        didSet {
+            voidCache.removeAll()
+            onChange?()
+        }
     }
 
     /// Void rectangles per screen. The search is costly and runs on drag

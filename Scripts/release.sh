@@ -1,14 +1,16 @@
 #!/bin/zsh
 # Release an integration branch end to end.
 #
-#   Scripts/release.sh 1.6            # push, squash, tag, build, sign, publish
-#   Scripts/release.sh 1.6 --dry-run  # print the plan, change nothing
-#   Scripts/release.sh 1.6 --resume   # finish an existing tag (CI fix, retry)
+#   Scripts/release.sh 1.7            # push, squash, tag, build, sign, publish
+#   Scripts/release.sh 1.7 --dry-run  # print the plan, change nothing
+#   Scripts/release.sh 1.7 --resume   # finish an existing tag (CI fix, retry)
 #
-# The branch name is the version: branch 1.6 becomes tag v1.6, and the script
-# refuses to run if the bundle version is not 1.6. The git steps are followed by
-# Scripts/publish_release.sh, which downloads the CI artifact, signs it with the
-# Developer ID certificate, notarizes and staples it, and publishes the release.
+# The branch name is the version: branch 1.7 becomes tag v1.7, and the script
+# refuses to run if the bundle version is not 1.7. The squash commit's body
+# lists the branch's commit subjects, one per line. The git steps are followed
+# by Scripts/publish_release.sh, which downloads the CI artifact, signs it with
+# the Developer ID certificate, notarizes and staples it, and publishes the
+# release.
 #
 # Prerequisites: a clean worktree, the Developer ID certificate in the login
 # keychain, notary credentials in the keychain profile (default snapping-notary)
@@ -38,7 +40,7 @@ if [[ -z "$BRANCH" ]]; then
     exit 1
 fi
 if ! printf '%s' "$BRANCH" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
-    echo "Branch must look like 1.6 or 1.6.1, not '$BRANCH'." >&2
+    echo "Branch must look like 1.7 or 1.7.1, not '$BRANCH'." >&2
     exit 1
 fi
 TAG="v$BRANCH"
@@ -150,7 +152,14 @@ else
         echo "Nothing staged after the squash." >&2
         exit 1
     fi
-    git commit -m "Snapping $BRANCH"
+    # Keep the integration branch's summary in the squash commit body, one
+    # subject per line, so the release commit is not just its title.
+    COMMIT_BODY="$(git log --reverse --no-merges --format='%s' "main..$BRANCH")"
+    if [[ -n "$COMMIT_BODY" ]]; then
+        git commit -m "Snapping $BRANCH" -m "$COMMIT_BODY"
+    else
+        git commit -m "Snapping $BRANCH"
+    fi
 
     echo "Tagging $TAG…"
     git tag -a "$TAG" -m "Snapping $BRANCH"

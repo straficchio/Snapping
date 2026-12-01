@@ -242,6 +242,47 @@ final class ZoneCandidateTests: XCTestCase {
         assertRect(c?.frame, beside)
     }
 
+    /// A one-third tile leaves two thirds uncovered. The third nearest the
+    /// tile is the centre third, not the whole wide remainder: that is the
+    /// zone that fills the gap beside a side tile.
+    func testTwoThirdsRemainderBesideAThirdOffersTheCentreThird() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let g = fx.gap
+        let centre = CGRect(x: fx.work.minX + fx.work.width / 3 + g / 2,
+                            y: fx.work.minY,
+                            width: fx.work.width / 3 - g,
+                            height: fx.work.height / 2 - g / 2)
+        for (side, x) in [(0, CGFloat(0.45)), (1, CGFloat(0.55))] {
+            let layout = SnapLayout()
+            layout.register(fx.tile(100, fx.zone(width: 0, side: side, height: 1)))
+            let p = fx.point(x, 0.20)
+            let c = candidate(fx, at: p, layout: layout)
+            XCTAssertEqual(c?.kind, .void(.full), "side \(side)")
+            assertRect(c?.frame, centre)
+
+            // The centre tile is left out while it is dragged, and freeing it
+            // leaves the zone behind for the next window.
+            layout.register(fx.tile(102, centre))
+            let dragging = candidate(fx, at: p, dragged: 102, tiled: true, layout: layout)
+            XCTAssertEqual(dragging?.kind, .void(.full), "side \(side), while dragging")
+            assertRect(dragging?.frame, centre)
+
+            // The zone map shows the same centre third, not the wide remainder.
+            let map = Zones.voidZones(screenID: fx.screenID, layout: layout,
+                                      visible: fx.visible, excluding: 102, settings: settings)
+            let showsCentre = map.contains {
+                abs($0.minX - centre.minX) < 0.001 && abs($0.minY - centre.minY) < 0.001 &&
+                abs($0.width - centre.width) < 0.001 && abs($0.height - centre.height) < 0.001
+            }
+            XCTAssertTrue(showsCentre, "side \(side)")
+
+            layout.remove(102)
+            let again = candidate(fx, at: p, layout: layout)
+            XCTAssertEqual(again?.kind, .void(.full), "side \(side), after freeing")
+            assertRect(again?.frame, centre)
+        }
+    }
+
     func testVoidsKeepTheGapFromEveryTile() throws {
         let fx = try ScreenFixture(settings: settings)
         let g = fx.gap

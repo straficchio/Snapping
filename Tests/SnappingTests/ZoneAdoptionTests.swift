@@ -77,4 +77,13 @@ final class ZoneAdoptionTests: XCTestCase {
                                           window(2, zone, screen: 2)], tolerance: 8)
         XCTAssertEqual(Set(result.map(\.id)), [1, 2])
     }
+
+    func testAZoneOccupiedByATiledWindowIsNotAdopted() {
+        let zone = zones[6]
+        let near = window(1, zone.insetBy(dx: 2, dy: 2))
+        XCTAssertTrue(ZoneAdoption.assign([near], tolerance: 8,
+                                          occupied: [1: [zone]]).isEmpty)
+        XCTAssertEqual(ZoneAdoption.assign([near], tolerance: 8,
+                                           occupied: [2: [zone]]).map(\.id), [1])
+    }
 }

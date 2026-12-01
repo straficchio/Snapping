@@ -50,8 +50,38 @@ final class DragProcessor {
     /// by window ID rather than Space ID: macOS renumbers Spaces when they are
     /// added or reordered, but a window keeps its identifier while it exists.
     private var knownTiles: [CGWindowID: SnapEntry] = [:]
+    /// Layouts per (display set, Space), for automatic restore when a display
+    /// set comes back. In-memory only: nothing survives a relaunch.
+    private let memory = DisplayLayoutMemory()
+    /// Private Space bridge when its symbols exist, otherwise the visible
+    /// window-set fingerprint fallback.
+    private lazy var spaceBridge: SpaceBridge = {
+        if let bridge = PrivateSpaceBridge() { return bridge }
+        snapLog("Space bridge unavailable; identifying Spaces by visible windows")
+        return FingerprintSpaceBridge { [weak self] in
+            guard let self else { return [] }
+            return Set(self.windows.snapshot().windows.map(\.windowID))
+        }
+    }()
+    /// Displays of the current set, with their visible areas.
+    private var displays: [DisplayGeometry] = []
+    private var displayKey: DisplaySetKey?
     /// One restore per burst of Space notifications.
     private var spaceSettleGeneration = 0
+    /// One settle per burst of display notifications.
+    private var screenSettleGeneration = 0
+    /// A click or drag before a pending restore fires cancels that restore.
+    private var spaceSettleUserInteracted = false
+    /// True between a Space-change notification and its settle. While it is
+    /// set the registry is empty or half-filled, so it must not be recorded.
+    private var spaceTransitionInFlight = false
+    /// Suppresses the layout-change hook while a transition clears or fills
+    /// the registry, so a half-built layout is never recorded.
+    private var suppressRecording = false
+    private var recordWorkItem: DispatchWorkItem?
+    /// Invalidates a delayed restore verification when the user or another
+    /// transition takes over.
+    private var restoreVerificationToken = 0
     private let hud = PreviewHUD()
     private let zoneMap = ZoneMapOverlay()
     private let tilingMarks = TilingIndicator()
@@ -103,10 +133,15 @@ final class DragProcessor {
         CGSize(width: settings.minWindowWidth, height: settings.minWindowHeight)
     }
 
+    init() {
+        layout.onChange = { [weak self] in self?.layoutDidChange() }
+    }
+
     func start() -> Bool {
         abandonPress()
         windows.applyMessagingTimeout()
         startMarkTimer()
+        startDisplayTracking()
         return tap.start()
     }
 
@@ -129,20 +164,111 @@ final class DragProcessor {
     }
 
     /// Displays were added, removed or rearranged. Overlays are positioned for
-    /// the old arrangement; the registry may put a window on a display that no
-    /// longer exists. A press in progress keeps its own state.
+    /// the old arrangement and the window server is still moving windows, so
+    /// wait for the notification burst to settle before rebuilding the set.
     func screensChanged() {
         hud.hide()
         zoneMap.hide()
         candidate = nil
         expansion = nil
+        restoreVerificationToken += 1
+        screenSettleGeneration += 1
+        let generation = screenSettleGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, generation == self.screenSettleGeneration else { return }
+            self.settleScreens()
+        }
+    }
+
+    /// After a display change: record the outgoing layout, rebuild the
+    /// display-set key and restore the active Space's layout for the new set.
+    /// Other Spaces with a layout under that set become pending.
+    private func settleScreens() {
         let snapshot = windows.snapshot()
-        layout.prune(liveIDs: snapshot.liveIDs)
         windows.pruneCache(liveIDs: snapshot.liveIDs)
         pruneKnownTiles()
-        layout.refreshFrames { self.windows.liveFrame(of: $0) }
-        layout.resolveScreens()
-        snapLog("displays changed: \(NSScreen.screens.count) display(s), \(layout.entries.count) tile(s) kept")
+
+        let oldKey = displayKey
+        let (key, geometries) = DisplaySet.current()
+        let wasTransitioning = spaceTransitionInFlight
+        snapLog("display set: \(key.summary)")
+
+        if key == oldKey {
+            // Same set: only frames, screens and the registry need refreshing.
+            displays = geometries
+            displayKey = key
+            // The on-screen list omits minimized and other-Space windows; they
+            // still exist, so prune only what is really gone.
+            pruneLayout(liveIDs: windows.allWindowIDs())
+            layout.refreshFrames { self.windows.liveFrame(of: $0) }
+            layout.resolveScreens()
+            if settings.snappingEnabled, settings.restoreDisplayLayouts,
+               memory.currentSet != key {
+                let info = currentSpaceInfo()
+                _ = memory.begin(set: key, space: info?.id,
+                                 windowIDs: visibleWindowIDs(snapshot), uuid: info?.uuid)
+            }
+            snapLog("displays changed: \(geometries.count) display(s), \(layout.entries.count) tile(s) kept")
+            // A Space switch in flight still owns the registry: its settle
+            // records and restores. Recording the empty registry here would
+            // erase that Space's layout.
+            if !wasTransitioning {
+                resumeRecording(merging: rememberedLayoutForCurrentSpace)
+            }
+            refreshWindowMarks()
+            return
+        }
+
+        // A display change supersedes a Space switch that has not settled yet:
+        // its scheduled settle would clear the restored layout.
+        spaceSettleGeneration += 1
+        spaceTransitionInFlight = false
+
+        // The registry still describes the old arrangement: record it under
+        // the old key before the displays are replaced. Do not prune with the
+        // post-change on-screen list first: windows are momentarily absent
+        // while the switch settles, and their tiles must not be lost.
+        if settings.snappingEnabled, settings.restoreDisplayLayouts,
+           !suppressRecording, !wasTransitioning {
+            // The registry can be empty here when the Space entry just before
+            // this notification restored nothing because the display change
+            // had already moved the windows. Merge the Space's remembered
+            // layout so that the empty registry does not erase it.
+            recordCurrentLayout(merging: rememberedLayoutForCurrentSpace)
+        } else if wasTransitioning {
+            snapLog("display set changed: skipped recording, a Space switch is in flight")
+        }
+        displays = geometries
+        displayKey = key
+
+        // Different arrangement: nothing from the old set carries over.
+        abandonPress()
+        pauseRecording()
+        layout.replaceAll([:])
+        knownTiles.removeAll()
+        tilingMarks.hide()
+        centeredBorder.hide()
+
+        guard settings.snappingEnabled, settings.restoreDisplayLayouts else {
+            snapLog("display set changed: \(geometries.count) display(s), layout restore is off")
+            refreshWindowMarks()
+            return
+        }
+
+        let info = currentSpaceInfo()
+        let result = memory.begin(set: key, space: info?.id,
+                                  windowIDs: visibleWindowIDs(snapshot), uuid: info?.uuid)
+        if let space = result.space, let saved = result.layout {
+            let count = restore(saved)
+            snapLog("display set appeared: restored \(count) window(s) in Space \(space)")
+            resumeRecording(merging: saved)
+        } else {
+            snapLog("display set appeared: no remembered layout for this Space")
+            resumeRecording()
+        }
+        if !result.pending.isEmpty {
+            snapLog("display set appeared: \(result.pending.count) Space(s) pending")
+        }
         refreshWindowMarks()
     }
 
@@ -150,22 +276,29 @@ final class DragProcessor {
     /// Space: macOS renumbers Spaces when they are added or reordered, but a
     /// window keeps its identifier while it exists. Every notification merges
     /// the current layout into that memory and, once the switch settles,
-    /// restores whatever reappeared where it was left. Tiles adjusted off the
-    /// stock grid therefore survive a round trip.
+    /// restores whatever reappeared where it was left. A Space that is pending
+    /// for the current display set restores its whole remembered layout once.
     func activeSpaceChanged() {
         abandonPress()
         hud.hide()
         zoneMap.hide()
+        restoreVerificationToken += 1
+        if settings.snappingEnabled, settings.restoreDisplayLayouts {
+            recordCurrentLayout()
+        }
         for (id, entry) in layout.entries {
             knownTiles[id] = entry
         }
         // Clear at once: anything that happens during the switch must not use
         // the Space being left.
+        pauseRecording()
         layout.replaceAll([:])
         tilingMarks.hide()
         centeredBorder.hide()
         // Launch and some switches post several notifications. One restore at
         // the end of the burst is enough.
+        spaceSettleUserInteracted = false
+        spaceTransitionInFlight = true
         spaceSettleGeneration += 1
         let generation = spaceSettleGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -174,13 +307,50 @@ final class DragProcessor {
         }
     }
 
-    /// After the switch animation: put back every remembered tile whose window
-    /// is on this Space and still where the tile was, then let adoption pick
-    /// up any window that is on a zone but was never managed.
+    /// After the switch animation: restore a pending display-set layout, or
+    /// put back every remembered tile whose window is on this Space and still
+    /// where the tile was, then let adoption pick up any window that is on a
+    /// zone but was never managed.
     private func settleSpace() {
+        spaceTransitionInFlight = false
         let snapshot = windows.snapshot()
         windows.pruneCache(liveIDs: snapshot.liveIDs)
         pruneKnownTiles()
+
+        var remembered: SpaceLayout?
+        if settings.snappingEnabled, settings.restoreDisplayLayouts,
+           let key = displayKey, key == memory.currentSet {
+            let info = currentSpaceInfo()
+            if let raw = info?.id {
+                let space = memory.activate(space: raw,
+                                            windowIDs: visibleWindowIDs(snapshot),
+                                            uuid: info?.uuid)
+                remembered = memory.layout(space: space)
+                // A press before the settle cancels only the pending restore;
+                // ordinary per-window Space memory still applies. The Space
+                // still counts as visited, so the marker is dropped.
+                if let pending = memory.consumePending(space: space) {
+                    remembered = pending
+                    if spaceSettleUserInteracted {
+                        snapLog("pending Space restore cancelled by user input (\(space))")
+                    } else {
+                        let count = restore(pending)
+                        snapLog("pending Space entered: restored \(count) window(s) (\(space))")
+                        for (id, entry) in layout.entries where entry.placement == .tiled {
+                            knownTiles[id] = entry
+                        }
+                        resumeRecording(merging: pending)
+                        refreshWindowMarks()
+                        return
+                    }
+                }
+            } else {
+                // The fallback cannot identify an empty Space; do not record
+                // the previous Space's layout under it.
+                memory.clearCurrentSpace()
+            }
+        }
+
         var candidates: [CGWindowID: SnapEntry] = [:]
         var liveFrames: [CGWindowID: CGRect] = [:]
         for info in snapshot.windows {
@@ -196,7 +366,271 @@ final class DragProcessor {
         adoptWindowsOnZones()
         layout.refreshFrames { self.windows.liveFrame(of: $0) }
         layout.resolveScreens()
+        resumeRecording(merging: remembered)
         refreshWindowMarks()
+    }
+
+    // MARK: Display-layout memory
+
+    /// Establish the current display set and Space, without restoring. Called
+    /// when the event tap starts, and when the setting is turned on.
+    private func startDisplayTracking() {
+        spaceTransitionInFlight = false
+        let (key, geometries) = DisplaySet.current()
+        displays = geometries
+        displayKey = key
+        guard settings.restoreDisplayLayouts else {
+            suppressRecording = true
+            return
+        }
+        let info = currentSpaceInfo()
+        if memory.currentSet == key {
+            if let raw = info?.id {
+                memory.activate(space: raw, windowIDs: visibleWindowIDs(), uuid: info?.uuid)
+            }
+        } else {
+            _ = memory.begin(set: key, space: info?.id,
+                             windowIDs: visibleWindowIDs(), uuid: info?.uuid)
+        }
+        resumeRecording(merging: rememberedLayoutForCurrentSpace)
+    }
+
+    /// The "restore layouts when displays change" setting changed.
+    func displayLayoutSettingChanged() {
+        if settings.restoreDisplayLayouts {
+            startDisplayTracking()
+        } else {
+            recordWorkItem?.cancel()
+            recordWorkItem = nil
+            suppressRecording = true
+            snapLog("display layout restore off")
+        }
+    }
+
+    /// Called for every registry change by the layout hook. Drags change
+    /// frames once per mouse event, so the recording is coalesced: only the
+    /// layout the drag ends on is written.
+    private func layoutDidChange() {
+        guard !suppressRecording else { return }
+        recordWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in self?.recordCurrentLayout() }
+        recordWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+    }
+
+    private func recordCurrentLayout(merging saved: SpaceLayout? = nil) {
+        recordWorkItem?.cancel()
+        recordWorkItem = nil
+        guard settings.snappingEnabled, settings.restoreDisplayLayouts, !suppressRecording,
+              let key = displayKey, key == memory.currentSet
+        else { return }
+        // The fallback cannot identify an empty Space. The first change on a
+        // Space with windows establishes it again.
+        if memory.currentSpace == nil {
+            guard let info = currentSpaceInfo() else { return }
+            memory.activate(space: info.id, windowIDs: visibleWindowIDs(), uuid: info.uuid)
+        }
+        var tiles: [TileRecord] = layout.entries.values.compactMap { entry in
+            guard entry.placement == .tiled, let display = display(for: entry) else { return nil }
+            return TileRecord(windowID: entry.windowID, pid: entry.pid,
+                              display: display.identity,
+                              frame: DisplaySet.localFrame(entry.frame, in: display.visible))
+        }
+        if let saved {
+            tiles = DisplayLayoutMemory.mergedTiles(tiles, with: saved,
+                                                    liveWindowIDs: windows.allWindowIDs())
+        }
+        memory.record(tiles, windowIDs: visibleWindowIDs())
+        if let space = memory.currentSpace {
+            snapLog("layout memory: recorded \(tiles.count) tile(s) in Space \(space)")
+        }
+        logOverlappingTiles("recorded layout")
+    }
+
+    /// Debug aid: a dotted window whose registry frame overlaps another dotted
+    /// window means the registry is wrong, not just the gap. Report the pair
+    /// and the intersection so a log from the machine is enough to see it.
+    private func logOverlappingTiles(_ context: String) {
+        let tiled = layout.entries.values.filter { $0.placement == .tiled }
+        guard tiled.count > 1 else { return }
+        for i in tiled.indices {
+            for j in tiled.indices where j > i {
+                let a = tiled[i], b = tiled[j]
+                let overlap = a.frame.intersection(b.frame)
+                guard !overlap.isNull,
+                      overlap.width > 0.5, overlap.height > 0.5 else { continue }
+                snapLog("\(context): overlap #\(a.windowID) \(a.frame) and #\(b.windowID) \(b.frame) by \(overlap.width)x\(overlap.height)")
+            }
+        }
+    }
+
+    /// A prune uses the on-screen list, which also omits minimized windows and
+    /// windows on other Spaces. They still exist, so their remembered tiles
+    /// must survive: prune without recording.
+    private func pruneLayout(liveIDs: Set<CGWindowID>) {
+        recordWorkItem?.cancel()
+        recordWorkItem = nil
+        let wasSuppressed = suppressRecording
+        suppressRecording = true
+        layout.prune(liveIDs: liveIDs)
+        suppressRecording = wasSuppressed
+    }
+
+    private var rememberedLayoutForCurrentSpace: SpaceLayout? {
+        guard let space = memory.currentSpace else { return nil }
+        return memory.layout(space: space)
+    }
+
+    /// Start a transition: the scheduled recording is dropped and the hook is
+    /// ignored until `resumeRecording`.
+    private func pauseRecording() {
+        suppressRecording = true
+        recordWorkItem?.cancel()
+        recordWorkItem = nil
+    }
+
+    private func resumeRecording(merging saved: SpaceLayout? = nil) {
+        suppressRecording = false
+        recordCurrentLayout(merging: saved)
+    }
+
+    /// The current display a registry entry is on. The registered screen ID is
+    /// authoritative when the display still exists; the frame's centre covers
+    /// a window the system moved on unplug.
+    private func display(for entry: SnapEntry) -> DisplayGeometry? {
+        if let display = displays.first(where: { $0.displayID == entry.screenID }) {
+            return display
+        }
+        guard let screen = Geometry.screen(
+            containing: CGPoint(x: entry.frame.midX, y: entry.frame.midY))
+        else { return nil }
+        let id = Geometry.screenNumber(of: screen)
+        return displays.first { $0.displayID == id }
+    }
+
+    private func currentSpaceInfo() -> (id: SpaceID, uuid: String?)? {
+        guard let id = spaceBridge.currentSpace() else { return nil }
+        return (id, spaceBridge.spaces().first { $0.id == id }?.uuid)
+    }
+
+    private func visibleWindowIDs(_ snapshot: WindowSnapshot? = nil) -> Set<CGWindowID> {
+        let snapshot = snapshot ?? windows.snapshot()
+        return Set(snapshot.windows.map(\.windowID))
+    }
+
+    /// Move remembered windows back to their remembered frames. Only the
+    /// windows in the layout move; everything else stays free. Accessibility
+    /// work is bounded in time so the event tap is never held for long.
+    @discardableResult
+    private func restore(_ saved: SpaceLayout) -> Int {
+        guard settings.restoreDisplayLayouts, !saved.isEmpty else { return 0 }
+        let snapshot = windows.snapshot()
+        var live: [CGWindowID: pid_t] = [:]
+        var original: [CGWindowID: CGRect] = [:]
+        for info in snapshot.windows {
+            live[info.windowID] = info.pid
+            original[info.windowID] = info.frame
+        }
+        // One Space per display: separate Spaces mean the external display's
+        // visible Space is not the main display's active Space. An empty list
+        // means the bridge could not tell; do not filter everything out.
+        let active = spaceBridge.activeSpaces()
+        let visibleSpaces: Set<SpaceID>? = spaceBridge.isAvailable && !active.isEmpty
+            ? active : nil
+        let moves = LayoutRestore.moves(
+            for: saved, displays: displays, live: live, visibleSpaces: visibleSpaces,
+            spaceOf: { [weak self] id in self?.spaceBridge.space(for: id) })
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.0
+        var restored = 0
+        for move in moves {
+            if ProcessInfo.processInfo.systemUptime > deadline {
+                snapLog("restore: time budget reached, \(moves.count - restored) window(s) skipped")
+                break
+            }
+            guard let ax = windows.axElement(pid: move.pid, windowID: move.windowID,
+                                             timeout: 0.25) else {
+                snapLog("restore: #\(move.windowID) is gone or has no window element")
+                continue
+            }
+            guard !windows.isExcludedFromTiling(ax) else {
+                snapLog("restore: #\(move.windowID) is a dialog or full screen")
+                continue
+            }
+            let result = windows.setFrame(ax, to: move.frame, stopAtTimeout: true,
+                                          timeout: 0.25)
+            guard result == .applied || result == .refused else {
+                snapLog("restore: left #\(move.windowID) (\(result))")
+                continue
+            }
+            layout.register(SnapEntry(pid: move.pid, windowID: move.windowID,
+                                      frame: move.frame,
+                                      originalFrame: original[move.windowID] ?? move.frame,
+                                      screenID: move.displayID))
+            snapLog("restore: #\(move.windowID) -> \(move.frame)")
+            restored += 1
+        }
+        // The window server is the truth: apps can clamp a size they refuse.
+        layout.refreshFrames { self.windows.liveFrame(of: $0) }
+        layout.resolveScreens()
+        for (id, entry) in layout.entries {
+            knownTiles[id] = entry
+        }
+        scheduleRestoreVerification(moves, saved: saved)
+        return restored
+    }
+
+    /// Some apps are still handling the display change when the restore writes
+    /// their frame and clamp or undo the write afterwards. iTerm2 accepted a
+    /// tile, then a couple of seconds later grew both windows to its terminal
+    /// grid (973 -> 986 and 485 -> 496), leaving them overlapping. Re-check a
+    /// few times after the change and re-apply only the frames that no longer
+    /// match. A click, Space switch or new display change cancels the passes.
+    private func scheduleRestoreVerification(_ moves: [RestoreMove], saved: SpaceLayout) {
+        guard !moves.isEmpty else { return }
+        restoreVerificationToken += 1
+        let token = restoreVerificationToken
+        let generation = memory.generation
+        for delay in [1.0, 2.5, 4.0, 6.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, token == self.restoreVerificationToken,
+                      generation == self.memory.generation,
+                      self.settings.snappingEnabled, self.settings.restoreDisplayLayouts,
+                      case .idle = self.mode
+                else { return }
+                let corrected = self.verifyRestored(moves)
+                guard corrected > 0 else { return }
+                self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
+                self.layout.resolveScreens()
+                for (id, entry) in self.layout.entries {
+                    self.knownTiles[id] = entry
+                }
+                self.recordCurrentLayout(merging: saved)
+                self.refreshWindowMarks()
+            }
+        }
+    }
+
+    private func verifyRestored(_ moves: [RestoreMove]) -> Int {
+        let deadline = ProcessInfo.processInfo.systemUptime + 1.0
+        var corrected = 0
+        for move in moves {
+            guard ProcessInfo.processInfo.systemUptime <= deadline else { break }
+            guard let entry = layout.entries[move.windowID], entry.pid == move.pid,
+                  let live = windows.liveFrame(of: move.windowID)
+            else { continue }
+            guard abs(live.minX - move.frame.minX) > 2 || abs(live.minY - move.frame.minY) > 2
+                    || abs(live.width - move.frame.width) > 2
+                    || abs(live.height - move.frame.height) > 2
+            else { continue }
+            guard let ax = windows.axElement(pid: move.pid, windowID: move.windowID,
+                                             timeout: 0.25) else { continue }
+            let result = windows.setFrame(ax, to: move.frame, stopAtTimeout: true,
+                                          timeout: 0.25)
+            guard result == .applied || result == .refused else { continue }
+            snapLog("restore verify: #\(move.windowID) -> \(move.frame) (was \(live))")
+            corrected += 1
+        }
+        return corrected
     }
 
     /// Drop a window from the layout and from the remembered tiles: it was
@@ -458,6 +892,13 @@ final class DragProcessor {
 
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
         guard settings.snappingEnabled else { return false }
+        let started = ProcessInfo.processInfo.systemUptime
+        defer {
+            let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
+            if ms > 250 {
+                snapLog(String(format: "slow event type %d: %.0f ms", Int(type.rawValue), ms))
+            }
+        }
         if !sawFirstEvent {
             sawFirstEvent = true
             snapLog("first event received (type \(type.rawValue)) — tap is delivering")
@@ -504,6 +945,10 @@ final class DragProcessor {
 
     private func mouseDown(at location: CGPoint, flags: CGEventFlags) -> Bool {
         if !missedFrames.isEmpty { settleMissedFrames() }   // the last mouse up never came
+        // A click before a pending restore fires means the user is already
+        // working in this Space: drop the marker without moving anything.
+        spaceSettleUserInteracted = true
+        restoreVerificationToken += 1
         let snapshot = windows.snapshot()
         target = snapshot.window(at: location)
         targetAX = nil
@@ -523,7 +968,7 @@ final class DragProcessor {
         // A press over no window prunes only with the modifier, where a seam
         // press may be about to use the layout.
         if !layout.entries.isEmpty, target != nil || settings.isDragModifierHeld(in: flags) {
-            layout.prune(liveIDs: snapshot.liveIDs)
+            pruneLayout(liveIDs: snapshot.liveIDs)
         }
         windows.pruneCache(liveIDs: snapshot.liveIDs)
         // A press on one of our own windows must not act on the window beneath.
@@ -611,7 +1056,8 @@ final class DragProcessor {
                             for id in group.far + group.allies {
                                 if startFrames[id] == nil, let e = layout.entries[id] {
                                     startFrames[id] = startFrame(
-                                        of: id, ax: windows.axElement(pid: e.pid, windowID: id), fallback: e.frame)
+                                        of: id, ax: windows.axElement(pid: e.pid, windowID: id, timeout: 0.1),
+                                        fallback: e.frame)
                                 }
                             }
                         }
@@ -911,7 +1357,7 @@ final class DragProcessor {
             dropPostponedResize()
             unresponsive.removeAll()
             missedFrames.removeAll()
-            for (id, f) in startFrames { applyFrame(id: id, frame: f) }
+            restoreFrames(startFrames)
             mode = .swallowing
             clearCandidate()
             zoneMap.hide()
@@ -919,7 +1365,7 @@ final class DragProcessor {
             dropPostponedResize()
             unresponsive.removeAll()
             missedFrames.removeAll()
-            if let target { applyFrame(id: target.windowID, frame: startFrame) }
+            if let target { restoreFrames([target.windowID: startFrame]) }
             mode = .swallowing
             clearCandidate()
             zoneMap.hide()
@@ -1191,7 +1637,7 @@ final class DragProcessor {
     func snapAllWindows() {
         guard settings.snappingEnabled, commandsAllowed("snap all") else { return }
         let snapshot = windows.snapshot()
-        layout.prune(liveIDs: snapshot.liveIDs)
+        pruneLayout(liveIDs: snapshot.liveIDs)
 
         var found: [CGWindowID: (info: WindowInfo, ax: AXUIElement, screenID: CGDirectDisplayID)] = [:]
         var candidates: [SnapAllPlanner.Window] = []
@@ -1211,7 +1657,7 @@ final class DragProcessor {
         }
 
         var snapped = 0
-        for assignment in SnapAllPlanner.assign(candidates, gap: settings.gap) {
+        for assignment in SnapAllPlanner.assign(candidates, gap: settings.gap, settings: settings) {
             guard let (info, ax, screenID) = found[assignment.id] else { continue }
             let frame = assignment.frame
             // One action for many windows: do not wait a second on each app
@@ -1249,7 +1695,7 @@ final class DragProcessor {
         guard settings.snappingEnabled, settings.adoptWindows,
               commandsAllowed("adopt windows") else { return }
         let snapshot = windows.snapshot()
-        layout.prune(liveIDs: snapshot.liveIDs)
+        pruneLayout(liveIDs: snapshot.liveIDs)
 
         var candidates: [ZoneAdoption.Window] = []
         var found: [CGWindowID: (info: WindowInfo, ax: AXUIElement)] = [:]
@@ -1276,7 +1722,12 @@ final class DragProcessor {
         }
 
         var adopted = 0
-        for assignment in ZoneAdoption.assign(candidates, tolerance: settings.adoptTolerance) {
+        var occupied: [CGDirectDisplayID: [CGRect]] = [:]
+        for entry in layout.entries.values {
+            occupied[entry.screenID, default: []].append(entry.frame)
+        }
+        for assignment in ZoneAdoption.assign(candidates, tolerance: settings.adoptTolerance,
+                                              occupied: occupied) {
             guard let (info, ax) = found[assignment.id] else { continue }
             // Already on the zone: no write, so arriving in a Space again
             // costs nothing and nothing flickers.
@@ -1404,7 +1855,20 @@ final class DragProcessor {
 
     // MARK: Helpers
 
-    private func applyFrame(id: CGWindowID, frame: CGRect, whileDragging: Bool = false) {
+    /// Put frames back after a cancelled resize without holding the event tap:
+    /// short AX timeouts, one write, no read-back.
+    private func restoreFrames(_ frames: [CGWindowID: CGRect]) {
+        for (id, frame) in frames {
+            let pid = layout.entries[id]?.pid ?? target?.pid
+            guard let pid,
+                  let ax = windows.axElement(pid: pid, windowID: id, timeout: 0.1) else { continue }
+            windows.restoreFrame(ax, to: frame)
+            layout.updateFrame(id, frame: frame)
+        }
+    }
+
+    private func applyFrame(id: CGWindowID, frame: CGRect, whileDragging: Bool = false,
+                            timeout: Float? = nil) {
         // An app that does not answer is sent as little as possible: it only
         // keeps a few requests. Its windows wait on the skip list and get the
         // last frame meant for them once, when the resize ends.
@@ -1417,7 +1881,11 @@ final class DragProcessor {
             unresponsive.insert(id)
             return
         }
-        let result = windows.setFrame(ax, to: frame, stopAtTimeout: whileDragging)
+        // Drag writes are best-effort: the final frame follows. A bound keeps
+        // one slow app from holding every drag event for the full timeout.
+        let writeTimeout: Float? = whileDragging ? 0.1 : timeout
+        let result = windows.setFrame(ax, to: frame, stopAtTimeout: whileDragging,
+                                      timeout: writeTimeout)
         if result == .unresponsive {
             unresponsive.insert(id)
             if whileDragging {
@@ -1429,7 +1897,7 @@ final class DragProcessor {
         // app can clamp a size or shift the origin. Only a drag skips the
         // read-back; it would cost an extra Accessibility round trip per event.
         var recorded = frame
-        if !whileDragging, result != .unresponsive,
+        if !whileDragging, timeout == nil, result != .unresponsive,
            let actual = windows.frameAfterWrite(ax) {
             recorded = clampedToScreen(actual, requested: frame)
             if recorded != actual {
@@ -1443,6 +1911,8 @@ final class DragProcessor {
     /// goes on the skip list at once, so the drag sends it nothing.
     private func startFrame(of id: CGWindowID, ax: AXUIElement?, fallback: CGRect) -> CGRect {
         guard let ax else { return fallback }
+        AXUIElementSetMessagingTimeout(ax, 0.2)
+        defer { AXUIElementSetMessagingTimeout(ax, 0) }
         let (frame, timedOut) = windows.readFrame(of: ax)
         if timedOut { unresponsive.insert(id) }
         return frame ?? fallback
@@ -1460,7 +1930,9 @@ final class DragProcessor {
         unresponsive.removeAll()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            for (id, frame) in missed { self.applyFrame(id: id, frame: frame) }
+            for (id, frame) in missed {
+                self.applyFrame(id: id, frame: frame, timeout: 0.1)
+            }
             self.layout.refreshFrames { self.windows.liveFrame(of: $0) }
             // Pull back any window whose app clamped its size and left it overhanging a screen edge.
             for id in clampedIDs where missed[id] == nil {
@@ -1468,7 +1940,7 @@ final class DragProcessor {
                       let ax = self.windows.axElement(pid: entry.pid, windowID: id) else { continue }
                 let clamped = self.clampedToScreen(entry.frame, requested: entry.frame)
                 if clamped != entry.frame {
-                    self.windows.setFrame(ax, to: clamped, stopAtTimeout: true)
+                    self.windows.setFrame(ax, to: clamped, stopAtTimeout: true, timeout: 0.1)
                     self.layout.updateFrame(id, frame: clamped)
                 }
             }

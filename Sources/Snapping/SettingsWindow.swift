@@ -14,6 +14,8 @@ final class SettingsWindow {
     var modifierChanged: (() -> Void)?
     /// Called when the managed-window markers toggle changes.
     var marksChanged: (() -> Void)?
+    /// Called when the display-set layout restore toggle changes.
+    var displayLayoutChanged: (() -> Void)?
     /// Enabled only while adoption is on.
     private weak var adoptToleranceControl: NSPopUpButton?
 
@@ -127,6 +129,14 @@ final class SettingsWindow {
         addRow(grid, "Restore Size When Dragging Away",
                tooltip: "Dragging a snapped window away without the modifier returns it to its pre-snap size.",
                control: restore)
+
+        // Display-set layout memory
+        let restoreLayouts = NSButton(checkboxWithTitle: "", target: self,
+                                      action: #selector(toggleDisplayLayouts(_:)))
+        restoreLayouts.state = settings.restoreDisplayLayouts ? .on : .off
+        addRow(grid, "Restore Layouts When Displays Return",
+               tooltip: "Remember the tiled windows of each display arrangement and Space, and move them back when the same displays return. Same session only; other windows stay free.",
+               control: restoreLayouts)
 
         // Zone map
         let zoneMap = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleZoneMap(_:)))
@@ -283,6 +293,11 @@ final class SettingsWindow {
 
     @objc private func toggleZoneMap(_ sender: NSButton) {
         settings.showZoneMap = sender.state == .on
+    }
+
+    @objc private func toggleDisplayLayouts(_ sender: NSButton) {
+        settings.restoreDisplayLayouts = sender.state == .on
+        displayLayoutChanged?()
     }
 
     @objc private func toggleMarks(_ sender: NSButton) {

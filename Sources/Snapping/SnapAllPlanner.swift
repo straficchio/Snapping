@@ -16,9 +16,12 @@ enum SnapAllPlanner {
     }
 
     /// Assign every window to the closest free landing zone on its screen
-    /// (best-matching windows pick first). Windows with no zone left are not
-    /// in the result. Assignments are in the order they were made.
-    static func assign(_ windows: [Window], gap: CGFloat) -> [Assignment] {
+    /// (best-matching windows pick first). The zones already claimed by better
+    /// matches also produce void zones, so a window can fill the centre between
+    /// two tiles. Windows with no zone left, or only a zone they do not
+    /// overlap, are not in the result. Assignments are in the order they were
+    /// made.
+    static func assign(_ windows: [Window], gap: CGFloat, settings: Settings) -> [Assignment] {
         struct Job {
             let window: Window
             var zones: [CGRect]
@@ -61,13 +64,33 @@ enum SnapAllPlanner {
             let available = job.zones.filter { zone in
                 !taken.contains { $0.intersects(zone.insetBy(dx: 0.5, dy: 0.5)) }
             }
-            guard let frame = available.max(by: {
+            let voids = voidZones(screenID: job.window.screenID, work: job.window.work,
+                                  gap: gap, claimed: taken, settings: settings)
+            let pool = available + voids
+            guard let frame = pool.max(by: {
                 overlapQuality($0, job.window.frame) < overlapQuality($1, job.window.frame)
-            }) else { continue }   // no space left → leave the window free
+            }), overlapQuality(frame, job.window.frame) > 0.01 else {
+                continue   // no space left, or nothing it really overlaps → leave free
+            }
             claimed[job.window.screenID, default: []].append(frame)
             assignments.append(Assignment(id: job.window.id, frame: frame))
         }
         return assignments
+    }
+
+    /// The void zones produced by the zones already claimed on this screen.
+    /// This is how the gap between two tiles becomes a target during Snap All.
+    private static func voidZones(screenID: CGDirectDisplayID, work: CGRect, gap: CGFloat,
+                                  claimed: [CGRect], settings: Settings) -> [CGRect] {
+        guard !claimed.isEmpty else { return [] }
+        let layout = SnapLayout()
+        for (index, frame) in claimed.enumerated() {
+            layout.register(SnapEntry(pid: 0, windowID: CGWindowID(index + 1),
+                                      frame: frame, originalFrame: frame, screenID: screenID))
+        }
+        let visible = work.insetBy(dx: -gap, dy: -gap)
+        return Zones.voidZones(screenID: screenID, layout: layout, visible: visible,
+                               settings: settings)
     }
 
     /// Shape similarity between a zone and a window (intersection over union).

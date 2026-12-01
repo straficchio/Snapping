@@ -41,8 +41,12 @@ enum ZoneAdoption {
     }
 
     /// Assign each contested zone to a single window, closest first.
-    /// Assignments are in the order the windows are adopted.
-    static func assign(_ windows: [Window], tolerance: CGFloat) -> [Assignment] {
+    /// Assignments are in the order the windows are adopted. `occupied` holds
+    /// the frames already managed on each screen: a zone that overlaps one of
+    /// them is taken, so a free window sitting near a restored tile is not
+    /// adopted on top of it.
+    static func assign(_ windows: [Window], tolerance: CGFloat,
+                       occupied: [CGDirectDisplayID: [CGRect]] = [:]) -> [Assignment] {
         struct Candidate {
             let window: Window
             let zone: CGRect
@@ -62,7 +66,8 @@ enum ZoneAdoption {
         var claimed: [CGDirectDisplayID: [CGRect]] = [:]
         var assignments: [Assignment] = []
         for candidate in candidates {
-            let taken = claimed[candidate.window.screenID] ?? []
+            let taken = (occupied[candidate.window.screenID] ?? [])
+                + (claimed[candidate.window.screenID] ?? [])
             guard !taken.contains(where: {
                 $0.intersects(candidate.zone.insetBy(dx: 0.5, dy: 0.5))
             }) else { continue }

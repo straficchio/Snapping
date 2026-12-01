@@ -5,7 +5,7 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.6.
+Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.7.
 
 ## Mechanics
 
@@ -20,13 +20,15 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.6.
   left/right × top-half/bottom-half/full-height), with the active target
   highlighted by a translucent preview.
 - **Void zone**: beside a tiled window that doesn't span the full width (or
-  height), an extra target fills the uncovered space exactly — otherwise a tile
-  wider than half would leave no landing zone for the remainder. It is offered
-  full height and split vertically into top/bottom halves, and only along a
-  window's seam and within that window's extent (no accidental full-width
-  bands). Fixed-grid targets that still fit beside the tile are preserved, so ⅓
-  and quarter targets remain available inside the void; the void takes over only
-  where a grid target would land on the tile.
+  height), an extra target fills the uncovered space — otherwise a tile wider
+  than half would leave no landing zone for the remainder. It is offered full
+  height and split vertically into top/bottom halves, and only along a window's
+  seam and within that window's extent (no accidental full-width bands).
+  Fixed-grid targets that still fit beside the tile are preserved, so ⅓ and
+  quarter targets remain available inside the void; the void takes over only
+  where a grid target would land on the tile. Beside a ⅓ tile the two-thirds
+  remainder is narrowed to the centre ⅓ next to the tile: the outer ⅓ is
+  already a grid zone, so the wide ⅔ no longer hides the centre tile.
 - **Selection** is a pure function of the cursor position: distance from a side
   edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
   cursor in the top/bottom 35% picks top/bottom half, middle gives full height.
@@ -97,9 +99,24 @@ Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.6.
 - **Bring to Center**: menu item / global shortcut — centers the focused window
   exactly like a modifier-double-click on its title bar (and un-centers it if it
   is already centered). Dialogs and full-screen windows are left alone.
+- **Display-set layout memory** (on by default): Snapping remembers the tiled
+  windows of each display arrangement and Space. When the same displays return
+  in the same arrangement (unplug/replug), the current Space
+  moves its remembered windows to their remembered tiles immediately; every
+  other Space with a layout under that set restores the first time it is
+  activated. Only remembered windows move — every other window stays free. No
+  Snap All and no adoption run automatically, and a changed arrangement or
+  resolution is a different set, so it does not restore. The memory lasts for
+  the app session only: nothing is written to disk and a relaunch starts
+  empty. Frames are stored relative to each display's visible area and clamped
+  if the Dock or menu bar changed. A click or drag before a pending Space
+  restore cancels it. The private CoreGraphics Space API is only used when its
+  symbols exist; without it Spaces are identified by their visible windows and
+  only the current Space can be remembered. Displays that use separate Spaces
+  are treated as one visible desktop in this version.
 - **Display changes**: adding, removing or rearranging displays hides any
-  overlay, drops tiles whose windows are gone, and re-resolves which display
-  every tile is on.
+  overlay, drops tiles whose windows are gone, re-resolves which display every
+  tile is on, and applies the display-set layout memory above.
 
 Edge/body resize interactions use an active event tap so the native
 resize/zoom is suppressed while we drive frames; ordinary moves stay native.
@@ -138,13 +155,14 @@ branch**:
    after `v1.4`), check it out locally and bump the version on it.
 2. **Work there.** Fixes, additions and features all go on that branch. Push it
    to `origin` when asked; `main` is not touched.
-3. **Release.** Run `Scripts/release.sh 1.6`. It pushes the integration branch,
-   squash-merges it onto `main` as one commit, tags `v1.6`, pushes `main` and the
+3. **Release.** Run `Scripts/release.sh 1.7`. It pushes the integration branch,
+   squash-merges it onto `main` as one commit, tags `v1.7`, pushes `main` and the
    tag, waits for the Build workflow, then signs, notarizes, staples and
-   publishes the release asset. `--dry-run` prints the plan without changing
-   anything; `--resume` finishes an existing tag after a failed workflow or an
-   interrupted publish.
-4. **Clean up.** Delete the integration branch locally (`git branch -D 1.6`) and
+   publishes the release asset. The squash commit's body lists each of the
+   branch's commit subjects on its own line. `--dry-run` prints the plan without
+   changing anything; `--resume` finishes an existing tag after a failed
+   workflow or an interrupted publish.
+4. **Clean up.** Delete the integration branch locally (`git branch -D 1.7`) and
    on `origin`, then start the next branch from the new `main`.
 
 The version on the integration branch is the version that will be released:
@@ -193,10 +211,10 @@ Prerequisites (once):
 for an existing tag after, say, a notarization failure:
 
 ```sh
-Scripts/publish_release.sh v1.6
+Scripts/publish_release.sh v1.7
 ```
 
-Pass a notes file (`Scripts/publish_release.sh v1.6 release-notes.md`) to
+Pass a notes file (`Scripts/publish_release.sh v1.7 release-notes.md`) to
 control the text; without one, the new release gets GitHub-generated notes.
 
 The script:
@@ -233,7 +251,8 @@ The menu bar item contains:
 
 Settings window options (each with a tooltip): launch at login, drag modifier
 (click and press the keys), strict modifier matching (default off — any
-combination containing the modifier triggers), restore size when dragging away, show zone map while dragging, mark managed
+combination containing the modifier triggers), restore size when dragging away, restore layouts when displays
+return (default on — see display-set layout memory), show zone map while dragging, mark managed
 windows, adopt windows
 already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
 window edges to zones (default off — free windows keep the app's native edge
@@ -267,6 +286,9 @@ menu-bar symbol is unchanged.
 | `CenteredBorder.swift` | the outline drawn around a centered window |
 | `Zones.swift` | zone geometry and cursor-based selection |
 | `SnapLayout.swift` | tiled/centered window registry |
+| `DisplaySet.swift` | display identities, display-set key, display-local frames |
+| `DisplayLayoutMemory.swift` | per (display set, Space) layout memory and restore planning |
+| `SpaceBridge.swift` | private Space API bridge + visible-window fallback |
 | `CenterEviction.swift` | which window leaves the centre when another is centred |
 | `PreviewHUD.swift` | active-target preview panel |
 | `ZoneMapOverlay.swift` | full-screen faint zone map |
@@ -291,10 +313,21 @@ opens the settings window,
 `--snapshot <path>` (with `--settings`) saves a PNG of it, `--snap-all` runs
 Snap All shortly after launch.
 
+If the event tap ever holds input — clicks or keys stall while the pointer still
+moves — stop it without killing the app by resetting its Accessibility grant
+from a terminal:
+
+```sh
+tccutil reset Accessibility app.snapping.Snapping
+```
+
+The app notices within two seconds and stops the tap; its layout stays in
+memory. Re-grant Accessibility only after relaunching the fixed build.
+
 ## Roadmap
 
 - Per-display gap overrides
-- Window layout management across Spaces
+- Layout memory across app relaunches (match windows by app and title)
 
 ## License
 

@@ -188,22 +188,28 @@ enum Zones {
         guard let full = rects.filter({ $0.contains(mouse) })
             .max(by: { $0.width * $0.height < $1.width * $1.height }) else { return nil }
         let g = settings.gap
+        let work = visible.insetBy(dx: g, dy: g)
+        let target = centerThirdPart(of: full, work: work, gap: g) ?? full
         let fy = (mouse.y - full.minY) / full.height
         let height: SnapCandidate.Kind.Height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
         return SnapCandidate(kind: .void(height),
-                             frame: voidFrame(full, height: height, gap: g),
+                             frame: voidFrame(target, height: height, gap: g),
                              neighborID: nil, neighborFrame: nil)
     }
 
-    /// The three variants of every void, for the zone-map overlay.
+    /// The three variants of every void, for the zone-map overlay. A wide
+    /// remainder is shown as the centre third, matching what the cursor picks.
     static func voidZones(screenID: CGDirectDisplayID, layout: SnapLayout,
                           visible: CGRect, excluding draggedID: CGWindowID? = nil,
                           settings: Settings) -> [CGRect] {
-        voids(screenID: screenID, layout: layout, visible: visible,
-              excluding: draggedID, settings: settings)
+        let g = settings.gap
+        let work = visible.insetBy(dx: g, dy: g)
+        return voids(screenID: screenID, layout: layout, visible: visible,
+                     excluding: draggedID, settings: settings)
             .flatMap { rect in
-                [SnapCandidate.Kind.Height.full, .top, .bottom]
-                    .map { voidFrame(rect, height: $0, gap: settings.gap) }
+                let target = centerThirdPart(of: rect, work: work, gap: g) ?? rect
+                return [SnapCandidate.Kind.Height.full, .top, .bottom]
+                    .map { voidFrame(target, height: $0, gap: g) }
             }
     }
 
@@ -220,6 +226,28 @@ enum Zones {
             searchVoidRects(screenID: screenID, layout: layout, visible: visible,
                             excluding: draggedID, settings: settings)
         }
+    }
+
+    /// The middle third column of the work area, with the grid's gap model.
+    private static func centerThird(work: CGRect, gap g: CGFloat) -> CGRect {
+        CGRect(x: work.minX + work.width / 3 + g / 2,
+               y: work.minY,
+               width: work.width / 3 - g,
+               height: work.height)
+    }
+
+    /// A two-thirds remainder beside a one-third tile is the centre third plus
+    /// the outer third, and the outer third is already a grid zone. Narrow the
+    /// void to the centre third so the gap next to a side tile can be filled
+    /// instead of the wide 2/3 swallowing it.
+    private static func centerThirdPart(of void: CGRect, work: CGRect,
+                                        gap g: CGFloat) -> CGRect? {
+        let center = centerThird(work: work, gap: g)
+        let twoThirdsWidth = 2 * work.width / 3 - g / 2
+        guard abs(void.width - twoThirdsWidth) <= 2 else { return nil }
+        let clipped = void.intersection(center)
+        guard abs(clipped.width - center.width) <= 2 else { return nil }
+        return clipped
     }
 
     private static func voidFrame(_ full: CGRect, height: SnapCandidate.Kind.Height,

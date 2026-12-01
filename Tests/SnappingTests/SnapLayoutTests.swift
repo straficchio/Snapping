@@ -66,6 +66,22 @@ final class SnapLayoutTests: XCTestCase {
         XCTAssertEqual(Array(layout.entries.keys), [2])
     }
 
+    func testEveryRegistryChangeCallsTheHook() {
+        let layout = SnapLayout()
+        var changes = 0
+        layout.onChange = { changes += 1 }
+        layout.register(entry(1))
+        XCTAssertEqual(changes, 1)
+        layout.updateFrame(1, frame: CGRect(x: 1, y: 1, width: 10, height: 10))
+        XCTAssertEqual(changes, 2)
+        layout.remove(1)
+        XCTAssertEqual(changes, 3)
+        layout.replaceAll([2: entry(2)])
+        XCTAssertEqual(changes, 4)
+        layout.prune(liveIDs: [])
+        XCTAssertEqual(changes, 5)
+    }
+
     /// A saved tile is restored only while its window is still there and still
     /// where the tile was; the registry keeps the live frame.
     func testRestorableKeepsOnlyWindowsStillOnTheirTile() {

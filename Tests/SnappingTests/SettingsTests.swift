@@ -135,6 +135,14 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.adoptTolerance, 4)
         XCTAssertFalse(settings.debugLogging)
         XCTAssertTrue(settings.markTiledWindows)
+        XCTAssertTrue(settings.restoreDisplayLayouts)
+    }
+
+    func testDisplayLayoutSettingRoundTrip() {
+        settings.restoreDisplayLayouts = false
+        XCTAssertFalse(settings.restoreDisplayLayouts)
+        settings.restoreDisplayLayouts = true
+        XCTAssertTrue(settings.restoreDisplayLayouts)
     }
 
     func testTiledMarkerSettingRoundTrip() {
