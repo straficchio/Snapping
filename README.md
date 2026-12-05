@@ -5,11 +5,11 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.8.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.9.
 
 ## Install
 
-1. Download `Snapping-v1.8.zip` from
+1. Download `Snapping-v1.9.zip` from
    [Releases](https://github.com/straficchio/Snapping/releases).
 2. Unzip it and move `Snapping.app` to `/Applications`.
 3. Open the app. On first launch it asks for Accessibility permission
