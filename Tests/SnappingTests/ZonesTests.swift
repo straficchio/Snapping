@@ -267,7 +267,7 @@ final class ZoneCandidateTests: XCTestCase {
             XCTAssertEqual(dragging?.kind, .void(.full), "side \(side), while dragging")
             assertRect(dragging?.frame, centre)
 
-            // The zone map shows the same centre third, not the wide remainder.
+            // The void list shows the same centre third, not the wide remainder.
             let map = Zones.voidZones(screenID: fx.screenID, layout: layout,
                                       visible: fx.visible, excluding: 102, settings: settings)
             let showsCentre = map.contains {

@@ -26,7 +26,8 @@ final class EventTap {
     @discardableResult
     func start() -> Bool {
         stop()
-        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .flagsChanged]
+        let types: [CGEventType] = [.leftMouseDown, .leftMouseDragged, .leftMouseUp,
+                                    .flagsChanged, .keyDown, .keyUp]
         let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
 
         let refcon = Unmanaged.passUnretained(self).toOpaque()

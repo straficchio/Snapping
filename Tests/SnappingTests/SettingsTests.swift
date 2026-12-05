@@ -75,6 +75,17 @@ final class DragModifierTests: XCTestCase {
     }
 }
 
+final class SpaceIndicatorSettingsTests: XCTestCase {
+    func testStyleDefaultsToIconAndPersists() {
+        let store = TestDefaults()
+        XCTAssertEqual(store.settings.spaceIndicatorStyle, .icon)
+        store.settings.spaceIndicatorStyle = .active
+        XCTAssertEqual(store.settings.spaceIndicatorStyle, .active)
+        store.settings.spaceIndicatorStyle = .all
+        XCTAssertEqual(store.settings.spaceIndicatorStyle, .all)
+    }
+}
+
 final class ShortcutTests: XCTestCase {
     func testDefaults() {
         XCTAssertEqual(Shortcut.defaultSnapAll.keyCode, kVK_ANSI_S)
@@ -102,9 +113,62 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(s.carbonModifiers, UInt32(cmdKey | shiftKey))
         XCTAssertEqual(s.displayText, "⇧⌘A")
     }
+
+    func testSpecialKeysGetReadableNames() {
+        XCTAssertEqual(Shortcut.displayName(for: kVK_Tab, characters: "\t"), "⇥")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_Tab, characters: ""), "⇥")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_Return, characters: "\r"), "↩")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_Space, characters: " "), "Space")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_RightArrow, characters: ""), "→")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_F13, characters: ""), "F13")
+        XCTAssertEqual(Shortcut.displayName(for: kVK_ANSI_S, characters: "s"), "S")
+
+        let capsTab = Shortcut(keyCode: kVK_Tab, modifiers: 0, display: "⇥", capsLock: true)
+        XCTAssertEqual(capsTab.displayText, "⇪⇥")
+    }
+
+    func testModifierOnlyShortcutShowsNoKey() {
+        let control = Shortcut(keyCode: Shortcut.modifierOnlyKeyCode,
+                               modifiers: NSEvent.ModifierFlags.control.rawValue,
+                               display: "", modifierOnly: true)
+        XCTAssertEqual(control.displayText, "⌃")
+        let caps = Shortcut(keyCode: Shortcut.modifierOnlyKeyCode,
+                            modifiers: 0, display: "", capsLock: true,
+                            modifierOnly: true)
+        XCTAssertEqual(caps.displayText, "⇪")
+    }
+
+    func testCapsLockCanBeTheModifierOfAShortcut() {
+        let capsOnly = Shortcut(keyCode: kVK_ANSI_S, modifiers: 0, display: "S", capsLock: true)
+        XCTAssertEqual(capsOnly.displayText, "⇪S")
+        XCTAssertTrue(Shortcut.isRecordable(keyCode: kVK_ANSI_S, modifiers: [], capsLock: true))
+        XCTAssertFalse(Shortcut.isRecordable(keyCode: kVK_ANSI_S, modifiers: [], capsLock: false))
+
+        let capsCommand = Shortcut(keyCode: kVK_ANSI_S,
+                                   modifiers: NSEvent.ModifierFlags.command.rawValue,
+                                   display: "S", capsLock: true)
+        XCTAssertEqual(capsCommand.displayText, "⇪⌘S")
+        XCTAssertEqual(capsCommand.carbonModifiers, UInt32(cmdKey))
+    }
 }
 
 final class SettingsTests: XCTestCase {
+    func testModifierOnlyNextSpaceShortcutRoundTrip() {
+        let shortcut = Shortcut(keyCode: Shortcut.modifierOnlyKeyCode,
+                                modifiers: NSEvent.ModifierFlags.control.rawValue,
+                                display: "", modifierOnly: true)
+        settings.nextSpaceShortcut = shortcut
+        XCTAssertEqual(settings.nextSpaceShortcut, shortcut)
+    }
+
+    func testCapsOnlyNextSpaceShortcutRoundTrip() {
+        let shortcut = Shortcut(keyCode: Shortcut.modifierOnlyKeyCode,
+                                modifiers: 0, display: "", capsLock: true,
+                                modifierOnly: true)
+        settings.nextSpaceShortcut = shortcut
+        XCTAssertEqual(settings.nextSpaceShortcut, shortcut)
+    }
+
     private var store: TestDefaults!
     private var settings: Settings { store.settings }
     private var defaults: UserDefaults { store.defaults }
@@ -128,14 +192,78 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(settings.strictModifierMatching)
         XCTAssertTrue(settings.restoreOnUnsnap)
         XCTAssertEqual(settings.gap, 8)
-        XCTAssertFalse(settings.showZoneMap)
         XCTAssertTrue(settings.snappingEnabled)
-        XCTAssertFalse(settings.snapEdgeToZones)
         XCTAssertTrue(settings.adoptWindows)
         XCTAssertEqual(settings.adoptTolerance, 4)
         XCTAssertFalse(settings.debugLogging)
-        XCTAssertTrue(settings.markTiledWindows)
+        XCTAssertEqual(settings.windowMarks, .tilesAndCenter)
         XCTAssertTrue(settings.restoreDisplayLayouts)
+        XCTAssertNil(settings.nextSpaceShortcut)
+        XCTAssertFalse(settings.usesCapsLockModifier)
+    }
+
+    func testCapsLockCanBePartOfTheDragModifier() {
+        let capsOnly = DragModifier(flags: [], capsLock: true)!
+        XCTAssertTrue(capsOnly.isHeld(in: [], capsLockHeld: true))
+        XCTAssertFalse(capsOnly.isHeld(in: [], capsLockHeld: false))
+        XCTAssertEqual(capsOnly.symbols, "⇪")
+
+        let capsCommand = DragModifier(flags: .maskCommand, capsLock: true)!
+        XCTAssertTrue(capsCommand.isHeld(in: [.maskCommand], capsLockHeld: true))
+        XCTAssertFalse(capsCommand.isHeld(in: [.maskCommand], capsLockHeld: false))
+        XCTAssertFalse(capsCommand.isHeld(in: [], capsLockHeld: true))
+
+        let command = DragModifier(flags: .maskCommand)!
+        XCTAssertTrue(command.isHeld(in: [.maskCommand], capsLockHeld: true))
+
+        settings.modifier = capsOnly
+        XCTAssertEqual(settings.modifier, capsOnly)
+        XCTAssertTrue(settings.usesCapsLockModifier)
+        XCTAssertEqual(settings.activeModifierSymbols, "⇪")
+        XCTAssertTrue(settings.isDragModifierHeld(in: [], capsLockHeld: true))
+        XCTAssertFalse(settings.isDragModifierHeld(in: [], capsLockHeld: false))
+
+        settings.modifier = .defaultValue
+        XCTAssertFalse(settings.usesCapsLockModifier)
+        XCTAssertTrue(settings.isDragModifierHeld(in: [.maskCommand], capsLockHeld: true))
+    }
+
+    func testNextSpaceShortcutIsOptionalAndRoundTrips() {
+        let next = Shortcut(keyCode: kVK_RightArrow, modifiers: Shortcut.allModifiers, display: "→")
+        settings.nextSpaceShortcut = next
+        XCTAssertEqual(settings.nextSpaceShortcut, next)
+
+        settings.nextSpaceShortcut = nil
+        XCTAssertNil(settings.nextSpaceShortcut)
+    }
+
+    func testWindowActionShortcutsCanBeCleared() {
+        settings.snapAllShortcut = nil
+        XCTAssertNil(settings.snapAllShortcut)
+        settings.bringToCenterShortcut = nil
+        XCTAssertNil(settings.bringToCenterShortcut)
+    }
+
+    func testStoredSpecialKeyDisplayIsRecovered() {
+        defaults.set(kVK_Tab, forKey: "nextSpaceKeyCode")
+        defaults.set(0, forKey: "nextSpaceModifiers")
+        defaults.set("\t", forKey: "nextSpaceDisplay")
+        defaults.set(true, forKey: "nextSpaceCapsLock")
+        XCTAssertEqual(settings.nextSpaceShortcut?.display, "⇥")
+        XCTAssertEqual(settings.nextSpaceShortcut?.displayText, "⇪⇥")
+    }
+
+    func testCapsLockShortcutRoundTripsAndMakesCapsLockNeeded() {
+        let capsNext = Shortcut(keyCode: kVK_RightArrow, modifiers: 0, display: "→",
+                                capsLock: true)
+        settings.nextSpaceShortcut = capsNext
+        XCTAssertEqual(settings.nextSpaceShortcut, capsNext)
+        XCTAssertTrue(settings.hasCapsShortcut)
+        XCTAssertTrue(settings.usesCapsLockModifier)
+
+        settings.nextSpaceShortcut = nil
+        XCTAssertFalse(settings.hasCapsShortcut)
+        XCTAssertFalse(settings.usesCapsLockModifier)
     }
 
     func testDisplayLayoutSettingRoundTrip() {
@@ -145,11 +273,21 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(settings.restoreDisplayLayouts)
     }
 
-    func testTiledMarkerSettingRoundTrip() {
-        settings.markTiledWindows = false
-        XCTAssertFalse(settings.markTiledWindows)
-        settings.markTiledWindows = true
-        XCTAssertTrue(settings.markTiledWindows)
+    func testWindowMarkSettingRoundTrip() {
+        settings.windowMarks = .tiles
+        XCTAssertEqual(settings.windowMarks, .tiles)
+        settings.windowMarks = .off
+        XCTAssertEqual(settings.windowMarks, .off)
+        settings.windowMarks = .tilesAndCenter
+        XCTAssertEqual(settings.windowMarks, .tilesAndCenter)
+    }
+
+    func testLegacyMarkerBoolMigrates() {
+        let store = TestDefaults()
+        store.defaults.set(false, forKey: "markTiledWindows")
+        XCTAssertEqual(Settings(defaults: store.defaults).windowMarks, .off)
+        store.defaults.set(true, forKey: "markTiledWindows")
+        XCTAssertEqual(Settings(defaults: store.defaults).windowMarks, .tilesAndCenter)
     }
 
     func testDebugLoggingRoundTrip() {

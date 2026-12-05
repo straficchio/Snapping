@@ -2,26 +2,30 @@ import AppKit
 import CoreGraphics
 
 /// Modifier combination that arms snapping while a window is being dragged.
-/// Any non-empty subset of ⌘⌃⌥⇧ can be recorded, so the setting is not tied
-/// to a fixed list.
+/// Any non-empty subset of ⌘⌃⌥⇧ can be recorded, optionally with Caps Lock
+/// (remapped to F18), so the setting is not tied to a fixed list.
 struct DragModifier: Equatable {
     static let supported: CGEventFlags = [.maskCommand, .maskControl, .maskAlternate, .maskShift]
 
     let flags: CGEventFlags
+    let capsLock: Bool
 
-    init?(flags: CGEventFlags) {
+    init?(flags: CGEventFlags, capsLock: Bool = false) {
         let supported = flags.intersection(Self.supported)
-        guard !supported.isEmpty else { return nil }
+        guard !supported.isEmpty || capsLock else { return nil }
         self.flags = supported
+        self.capsLock = capsLock
     }
 
-    private init(uncheckedFlags: CGEventFlags) {
+    private init(uncheckedFlags: CGEventFlags, capsLock: Bool = false) {
         flags = uncheckedFlags
+        self.capsLock = capsLock
     }
 
     /// The old preference stored one of a fixed set of raw strings; read it
     /// once so existing users keep their choice.
     init?(legacy: String) {
+        capsLock = false
         switch legacy {
         case "option":        flags = .maskAlternate
         case "control":       flags = .maskControl
@@ -38,9 +42,11 @@ struct DragModifier: Equatable {
     static let defaultValue = DragModifier(uncheckedFlags: .maskCommand)
 
     /// Non-strict (the default) matches any combination that contains these
-    /// flags; strict matches only the recorded combination, ignoring unrelated
-    /// bits such as Caps Lock.
-    func isHeld(in flags: CGEventFlags, strict: Bool = false) -> Bool {
+    /// flags; strict matches only the recorded combination. Caps Lock is part
+    /// of the combination only when it was recorded.
+    func isHeld(in flags: CGEventFlags, strict: Bool = false,
+                capsLockHeld: Bool = false) -> Bool {
+        if capsLock && !capsLockHeld { return false }
         if strict {
             return flags.intersection(Self.supported) == self.flags
         }
@@ -53,9 +59,9 @@ struct DragModifier: Equatable {
         flags.contains(.maskAlternate)
     }
 
-    /// Compact symbol form for the custom menu hint, e.g. "⌃⌥".
+    /// Compact symbol form for the custom menu hint, e.g. "⇪⌃⌥".
     var symbols: String {
-        var s = ""
+        var s = capsLock ? "⇪" : ""
         if flags.contains(.maskControl) { s += "⌃" }
         if flags.contains(.maskAlternate) { s += "⌥" }
         if flags.contains(.maskShift) { s += "⇧" }
@@ -63,6 +69,21 @@ struct DragModifier: Equatable {
         return s
     }
 
+}
+
+/// What the tiled-window markers show.
+enum WindowMarks: String, CaseIterable {
+    case off
+    case tiles
+    case tilesAndCenter
+
+    var title: String {
+        switch self {
+        case .off:           return "Off"
+        case .tiles:         return "Only tiles"
+        case .tilesAndCenter: return "Tiles and center"
+        }
+    }
 }
 
 /// Persisted preferences: drag modifier, toggles, gaps, shortcuts.
@@ -75,14 +96,15 @@ final class Settings {
         static let strictModifier = "strictModifierMatching"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
-        static let showZoneMap = "showZoneMap"
         static let enabled = "snappingEnabled"
-        static let snapEdge = "snapEdgeToZones"
         static let adoptWindows = "adoptWindowsOnZones"
         static let adoptTolerance = "adoptTolerance"
         static let debugLogging = "debugLogging"
-        static let markTiledWindows = "markTiledWindows"
+        static let windowMarks = "windowMarks"
+        static let legacyMarkTiledWindows = "markTiledWindows"
         static let restoreDisplayLayouts = "restoreDisplayLayouts"
+        static let modifierCapsLock = "dragModifierCapsLock"
+        static let spaceIndicatorStyle = "spaceIndicatorStyle"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -92,14 +114,13 @@ final class Settings {
             Key.strictModifier: false,
             Key.restore: true,
             Key.gap: 8.0,
-            Key.showZoneMap: false,
             Key.enabled: true,
-            Key.snapEdge: false,
             Key.adoptWindows: true,
             Key.adoptTolerance: 4.0,
             Key.debugLogging: false,
-            Key.markTiledWindows: true,
             Key.restoreDisplayLayouts: true,
+            Key.modifierCapsLock: false,
+            Key.spaceIndicatorStyle: SpaceIndicatorStyle.icon.rawValue,
         ])
     }
 
@@ -115,13 +136,18 @@ final class Settings {
             if let legacy = stored as? String, let modifier = DragModifier(legacy: legacy) {
                 return modifier
             }
+            let capsLock = defaults.bool(forKey: Key.modifierCapsLock)
             if let number = stored as? NSNumber,
-               let modifier = DragModifier(flags: CGEventFlags(rawValue: number.uint64Value)) {
+               let modifier = DragModifier(flags: CGEventFlags(rawValue: number.uint64Value),
+                                            capsLock: capsLock) {
                 return modifier
             }
             return .defaultValue
         }
-        set { defaults.set(Int(newValue.flags.rawValue), forKey: Key.modifier) }
+        set {
+            defaults.set(Int(newValue.flags.rawValue), forKey: Key.modifier)
+            defaults.set(newValue.capsLock, forKey: Key.modifierCapsLock)
+        }
     }
 
     /// Require the drag modifier to match exactly: holding an extra ⌘⌃⌥⇧ key
@@ -132,27 +158,32 @@ final class Settings {
     }
 
     /// Whether the configured drag modifier is held, honouring strict matching.
-    func isDragModifierHeld(in flags: CGEventFlags) -> Bool {
-        modifier.isHeld(in: flags, strict: strictModifierMatching)
+    /// Caps Lock is part of the combination when it was recorded.
+    func isDragModifierHeld(in flags: CGEventFlags, capsLockHeld: Bool = false) -> Bool {
+        modifier.isHeld(in: flags, strict: strictModifierMatching,
+                        capsLockHeld: capsLockHeld)
+    }
+
+    /// Any recorded shortcut uses Caps Lock.
+    var hasCapsShortcut: Bool {
+        [snapAllShortcut, bringToCenterShortcut, nextSpaceShortcut]
+            .contains { $0?.capsLock == true }
+    }
+
+    /// Caps Lock (remapped to F18) is needed while any recording uses it, for
+    /// the drag modifier or for a global shortcut.
+    var usesCapsLockModifier: Bool {
+        modifier.capsLock || hasCapsShortcut
+    }
+
+    /// What the menu shows next to "Snapping Active".
+    var activeModifierSymbols: String {
+        modifier.symbols
     }
 
     var restoreOnUnsnap: Bool {
         get { defaults.bool(forKey: Key.restore) }
         set { defaults.set(newValue, forKey: Key.restore) }
-    }
-
-    /// Draw all snap targets as faint outlines while dragging.
-    var showZoneMap: Bool {
-        get { defaults.bool(forKey: Key.showZoneMap) }
-        set { defaults.set(newValue, forKey: Key.showZoneMap) }
-    }
-
-    /// While resizing an unsnapped (free) window, snap its dragged edge to the
-    /// nearest landing-zone edge. Off by default: free windows keep the app's
-    /// native edge resize.
-    var snapEdgeToZones: Bool {
-        get { defaults.bool(forKey: Key.snapEdge) }
-        set { defaults.set(newValue, forKey: Key.snapEdge) }
     }
 
     /// Outer margin and inner gap between tiled windows, in points.
@@ -182,10 +213,22 @@ final class Settings {
         set { defaults.set(newValue, forKey: Key.debugLogging) }
     }
 
-    /// Show a small dot at the top-left corner of every tiled window.
-    var markTiledWindows: Bool {
-        get { defaults.bool(forKey: Key.markTiledWindows) }
-        set { defaults.set(newValue, forKey: Key.markTiledWindows) }
+    /// Dots on tiled windows and an outline around the centered one. Tiles and
+    /// center by default. The old on/off preference migrates: off stays off,
+    /// anything else becomes both markers.
+    var windowMarks: WindowMarks {
+        get {
+            if let raw = defaults.string(forKey: Key.windowMarks),
+               let marks = WindowMarks(rawValue: raw) {
+                return marks
+            }
+            if defaults.object(forKey: Key.legacyMarkTiledWindows) != nil,
+               !defaults.bool(forKey: Key.legacyMarkTiledWindows) {
+                return .off
+            }
+            return .tilesAndCenter
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.windowMarks) }
     }
 
     /// Remember the tiled layout of each (display set, Space) and restore it
@@ -194,6 +237,18 @@ final class Settings {
     var restoreDisplayLayouts: Bool {
         get { defaults.bool(forKey: Key.restoreDisplayLayouts) }
         set { defaults.set(newValue, forKey: Key.restoreDisplayLayouts) }
+    }
+
+    /// What the menu-bar item draws. Icon by default, so the menu bar keeps
+    /// its original look until the user asks for desktop squares.
+    var spaceIndicatorStyle: SpaceIndicatorStyle {
+        get {
+            guard let raw = defaults.string(forKey: Key.spaceIndicatorStyle),
+                  let style = SpaceIndicatorStyle(rawValue: raw)
+            else { return .icon }
+            return style
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.spaceIndicatorStyle) }
     }
 
     /// Stored values can be edited outside the app: keep lengths finite and
@@ -215,16 +270,45 @@ final class Settings {
         set { writeShortcut("bringToCenter", newValue) }
     }
 
+    /// Cycles to the next Space on the display under the mouse. Unset by
+    /// default; a cleared shortcut disables the action.
+    var nextSpaceShortcut: Shortcut? {
+        get { readOptionalShortcut("nextSpace") }
+        set { writeShortcut("nextSpace", newValue) }
+    }
+
     private func readShortcut(_ name: String, fallback: Shortcut) -> Shortcut? {
         guard let keyCode = defaults.object(forKey: name + "KeyCode") as? Int else { return fallback }
         guard keyCode >= 0 else { return nil }   // cleared by the user
         let stored = UInt(truncatingIfNeeded: defaults.integer(forKey: name + "Modifiers"))
         let modifiers = NSEvent.ModifierFlags(rawValue: stored).intersection(Shortcut.supportedModifiers)
+        let capsLock = defaults.bool(forKey: name + "CapsLock")
         // Anything the recorder could not have written counts as unset.
-        guard keyCode <= 0xFFFF, !modifiers.isEmpty else { return fallback }
-        let display = Self.sanitizedDisplay(defaults.string(forKey: name + "Display"))
-            ?? fallback.display
-        return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue, display: display)
+        guard keyCode <= 0xFFFF, !modifiers.isEmpty || capsLock else { return fallback }
+        let storedDisplay = Self.sanitizedDisplay(defaults.string(forKey: name + "Display"))
+        let display = Shortcut.keyName(for: keyCode) ?? storedDisplay ?? fallback.display
+        return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue, display: display,
+                        capsLock: capsLock)
+    }
+
+    private func readOptionalShortcut(_ name: String) -> Shortcut? {
+        guard defaults.object(forKey: name + "KeyCode") != nil else { return nil }
+        guard let keyCode = defaults.object(forKey: name + "KeyCode") as? Int,
+              keyCode == Shortcut.modifierOnlyKeyCode
+                || (keyCode >= 0 && keyCode <= 0xFFFF)
+        else { return nil }
+        let stored = UInt(truncatingIfNeeded: defaults.integer(forKey: name + "Modifiers"))
+        let modifiers = NSEvent.ModifierFlags(rawValue: stored).intersection(Shortcut.supportedModifiers)
+        let capsLock = defaults.bool(forKey: name + "CapsLock")
+        guard !modifiers.isEmpty || capsLock else { return nil }
+        if keyCode == Shortcut.modifierOnlyKeyCode {
+            return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue,
+                            display: "", capsLock: capsLock, modifierOnly: true)
+        }
+        let storedDisplay = Self.sanitizedDisplay(defaults.string(forKey: name + "Display"))
+        let display = Shortcut.keyName(for: keyCode) ?? storedDisplay ?? "Key\(keyCode)"
+        return Shortcut(keyCode: keyCode, modifiers: modifiers.rawValue, display: display,
+                        capsLock: capsLock)
     }
 
     /// What the recorder writes is one character or "Key<code>", so anything
@@ -243,6 +327,7 @@ final class Settings {
         defaults.set(shortcut?.keyCode ?? -1, forKey: name + "KeyCode")
         defaults.set(Int(shortcut?.modifiers ?? 0), forKey: name + "Modifiers")
         defaults.set(shortcut?.display ?? "", forKey: name + "Display")
+        defaults.set(shortcut?.capsLock ?? false, forKey: name + "CapsLock")
     }
 
     // MARK: Fixed tuning

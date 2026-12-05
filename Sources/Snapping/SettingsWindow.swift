@@ -16,8 +16,12 @@ final class SettingsWindow {
     var marksChanged: (() -> Void)?
     /// Called when the display-set layout restore toggle changes.
     var displayLayoutChanged: (() -> Void)?
-    /// Enabled only while adoption is on.
-    private weak var adoptToleranceControl: NSPopUpButton?
+    /// Called when the menu-bar drawing style changes.
+    var spaceIndicatorChanged: (() -> Void)?
+    /// Shortcut recorders, to clear a shortcut that another row takes over.
+    private weak var snapAllRecorder: ShortcutRecorder?
+    private weak var bringRecorder: ShortcutRecorder?
+    private weak var nextSpaceRecorder: ShortcutRecorder?
 
     func show() {
         if window == nil { window = makeWindow() }
@@ -68,9 +72,22 @@ final class SettingsWindow {
         // Launch at Login
         let launch = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleLaunch(_:)))
         launch.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        addRow(grid, "Launch at Login",
+        addRow(grid, "Launch at login",
                tooltip: "Start Snapping automatically when you log in.",
                control: launch)
+
+        // Menu-bar Space indicator
+        let spaceStyle = NSPopUpButton()
+        for style in SpaceIndicatorStyle.allCases {
+            spaceStyle.addItem(withTitle: style.title)
+            spaceStyle.lastItem?.representedObject = style.rawValue
+        }
+        spaceStyle.selectItem(withTitle: settings.spaceIndicatorStyle.title)
+        spaceStyle.target = self
+        spaceStyle.action = #selector(pickSpaceIndicator(_:))
+        addRow(grid, "Show Spaces in Menu bar",
+               tooltip: "What the Menu bar item shows: the Snapping icon, only the current desktop of each display, or every desktop.",
+               control: spaceStyle)
 
         // Drag modifier
         let modifier = ModifierRecorder()
@@ -79,54 +96,70 @@ final class SettingsWindow {
             self?.settings.modifier = modifier
             self?.modifierChanged?()
         }
-        addRow(grid, "Drag Modifier",
-               tooltip: "Hold these keys while dragging a window to reveal the snap targets. Click, then press the keys to change them.",
+        modifier.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
+        addRow(grid, "Drag modifier",
+               tooltip: "Hold these keys while dragging a window to reveal the snap targets. Click, then press the keys to change them. Caps Lock can be recorded here; Snapping then remaps it to F18 while Snapping runs.",
                control: modifier)
 
         let strictModifier = NSButton(checkboxWithTitle: "", target: self,
                                       action: #selector(toggleStrictModifier(_:)))
         strictModifier.state = settings.strictModifierMatching ? .on : .off
-        addRow(grid, "Strict Modifier Matching",
+        addRow(grid, "Strict modifier matching",
                tooltip: "Trigger snapping only when exactly these keys are held. Off: any combination that includes them triggers.",
                control: strictModifier)
 
         // Shortcuts
         let snapAll = ShortcutRecorder()
         let bring = ShortcutRecorder()
+        let nextSpace = ShortcutRecorder()
+        snapAll.clearsOnOutsideClick = true
+        bring.clearsOnOutsideClick = true
+        nextSpace.clearsOnOutsideClick = true
+        nextSpace.allowsModifierOnly = true
+        self.snapAllRecorder = snapAll
+        self.bringRecorder = bring
+        self.nextSpaceRecorder = nextSpace
+
         snapAll.shortcut = settings.snapAllShortcut
-        snapAll.onChange = { [weak self, weak bring] shortcut in
-            guard let self else { return }
+        snapAll.onChange = { [weak self, weak snapAll] shortcut in
+            guard let self, let snapAll else { return }
             self.settings.snapAllShortcut = shortcut
-            if let shortcut, shortcut == self.settings.bringToCenterShortcut {
-                self.settings.bringToCenterShortcut = nil
-                bring?.shortcut = nil
-            }
+            self.clearShortcutConflicts(shortcut, except: snapAll)
             self.shortcutsChanged?()
         }
         snapAll.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
-        addRow(grid, "Snap All Windows Shortcut",
-               tooltip: "Global shortcut that snaps every open window to its nearest zone.",
+        addRow(grid, "Snap all windows shortcut",
+               tooltip: "Global shortcut that snaps every open window to its nearest zone. Click and press the keys; clicking outside clears it.",
                control: snapAll)
 
         bring.shortcut = settings.bringToCenterShortcut
-        bring.onChange = { [weak self, weak snapAll] shortcut in
-            guard let self else { return }
+        bring.onChange = { [weak self, weak bring] shortcut in
+            guard let self, let bring else { return }
             self.settings.bringToCenterShortcut = shortcut
-            if let shortcut, shortcut == self.settings.snapAllShortcut {
-                self.settings.snapAllShortcut = nil
-                snapAll?.shortcut = nil
-            }
+            self.clearShortcutConflicts(shortcut, except: bring)
             self.shortcutsChanged?()
         }
         bring.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
-        addRow(grid, "Bring to Center Shortcut",
-               tooltip: "Global shortcut that centers (or un-centers) the focused window.",
+        addRow(grid, "Bring to center shortcut",
+               tooltip: "Global shortcut that centers (or un-centers) the focused window. Click and press the keys; clicking outside clears it.",
                control: bring)
+
+        nextSpace.shortcut = settings.nextSpaceShortcut
+        nextSpace.onChange = { [weak self, weak nextSpace] shortcut in
+            guard let self, let nextSpace else { return }
+            self.settings.nextSpaceShortcut = shortcut
+            self.clearShortcutConflicts(shortcut, except: nextSpace)
+            self.shortcutsChanged?()
+        }
+        nextSpace.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
+        addRow(grid, "Switch to next space shortcut",
+               tooltip: "Cycles to the next space on the display under the mouse, wrapping at the end. Click and press the keys, or tap a modifier such as Caps Lock on its own; the switch happens when it is released, and a hold longer than 500 ms is ignored. Clicking outside clears it and turns the feature off.",
+               control: nextSpace)
 
         // Restore
         let restore = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRestore(_:)))
         restore.state = settings.restoreOnUnsnap ? .on : .off
-        addRow(grid, "Restore Size When Dragging Away",
+        addRow(grid, "Restore size when dragging away",
                tooltip: "Dragging a snapped window away without the modifier returns it to its pre-snap size.",
                control: restore)
 
@@ -134,51 +167,42 @@ final class SettingsWindow {
         let restoreLayouts = NSButton(checkboxWithTitle: "", target: self,
                                       action: #selector(toggleDisplayLayouts(_:)))
         restoreLayouts.state = settings.restoreDisplayLayouts ? .on : .off
-        addRow(grid, "Restore Layouts When Displays Return",
-               tooltip: "Remember the tiled windows of each display arrangement and Space, and move them back when the same displays return. Same session only; other windows stay free.",
+        addRow(grid, "Restore tiles when displays return",
+               tooltip: "Remember the tiled windows of each display arrangement and space, and move them back when the same displays return. Same session only; other windows stay free.",
                control: restoreLayouts)
 
-        // Zone map
-        let zoneMap = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleZoneMap(_:)))
-        zoneMap.state = settings.showZoneMap ? .on : .off
-        addRow(grid, "Show Zone Map While Dragging",
-               tooltip: "Outline every landing zone on screen while dragging.",
-               control: zoneMap)
-
-        // Tiled-window markers
-        let marks = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleMarks(_:)))
-        marks.state = settings.markTiledWindows ? .on : .off
-        addRow(grid, "Mark Managed Windows",
-               tooltip: "Show a dot on every tiled window and a 2 pt border set 2 pt clear of the centered one.",
+        // Window markers
+        let marks = NSPopUpButton()
+        for style in WindowMarks.allCases {
+            marks.addItem(withTitle: style.title)
+            marks.lastItem?.representedObject = style.rawValue
+        }
+        marks.selectItem(withTitle: settings.windowMarks.title)
+        marks.target = self
+        marks.action = #selector(pickWindowMarks(_:))
+        addRow(grid, "Mark managed windows",
+               tooltip: "Show a dot on every tiled window and, with tiles and center, a 2 pt border around the centered one. Only tiles omits the centered border; off hides both.",
                control: marks)
 
-        // Adopt windows already on a zone
-        let adopt = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleAdopt(_:)))
-        adopt.state = settings.adoptWindows ? .on : .off
-        addRow(grid, "Adopt Windows Already on a Zone",
-               tooltip: "When Snapping starts, treat windows that are already sitting on a zone as tiled and align them to it.",
-               control: adopt)
-
-        let adoptTolerance = NSPopUpButton()
-        for t in [2.0, 4.0, 8.0, 12.0, 20.0] {
-            adoptTolerance.addItem(withTitle: "\(Int(t)) pt")
-            adoptTolerance.lastItem?.representedObject = t
+        // Adoption
+        let adopt = NSPopUpButton()
+        let margins = [2.0, 4.0, 8.0, 12.0, 20.0]
+        for t in margins {
+            adopt.addItem(withTitle: "\(Int(t)) pt")
+            adopt.lastItem?.representedObject = t
         }
-        adoptTolerance.selectItem(withTitle: "\(Int(settings.adoptTolerance)) pt")
-        adoptTolerance.target = self
-        adoptTolerance.action = #selector(pickAdoptTolerance(_:))
-        adoptTolerance.isEnabled = settings.adoptWindows
-        addRow(grid, "Adoption Margin",
-               tooltip: "How far a window may be from a zone's edges and still count as already on it.",
-               control: adoptTolerance)
-        self.adoptToleranceControl = adoptTolerance
-
-        // Free-edge snapping
-        let snapEdge = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleSnapEdge(_:)))
-        snapEdge.state = settings.snapEdgeToZones ? .on : .off
-        addRow(grid, "Snap Free Window Edges to Zones",
-               tooltip: "While resizing an unsnapped window, make its edge jump to the nearest landing zone. Off leaves the app's native resize.",
-               control: snapEdge)
+        adopt.addItem(withTitle: "Never")
+        if settings.adoptWindows {
+            let matches = margins.firstIndex { $0 == Double(settings.adoptTolerance) }
+            adopt.selectItem(at: matches ?? 1)
+        } else {
+            adopt.selectItem(withTitle: "Never")
+        }
+        adopt.target = self
+        adopt.action = #selector(pickAdoptTolerance(_:))
+        addRow(grid, "Adopt windows when in zone within",
+               tooltip: "When Snapping starts, treat windows already within this distance of a zone as tiled and align them to it. Never turns adoption off.",
+               control: adopt)
 
         // Gap
         let gap = NSPopUpButton()
@@ -251,6 +275,26 @@ final class SettingsWindow {
         return window
     }
 
+    /// One shortcut belongs to one action: clear any other row it would take.
+    private func clearShortcutConflicts(_ shortcut: Shortcut?, except keep: ShortcutRecorder) {
+        guard let shortcut else { return }
+        if let recorder = snapAllRecorder, recorder !== keep,
+           settings.snapAllShortcut == shortcut {
+            settings.snapAllShortcut = nil
+            recorder.shortcut = nil
+        }
+        if let recorder = bringRecorder, recorder !== keep,
+           settings.bringToCenterShortcut == shortcut {
+            settings.bringToCenterShortcut = nil
+            recorder.shortcut = nil
+        }
+        if let recorder = nextSpaceRecorder, recorder !== keep,
+           settings.nextSpaceShortcut == shortcut {
+            settings.nextSpaceShortcut = nil
+            recorder.shortcut = nil
+        }
+    }
+
     private func addRow(_ grid: NSGridView, _ label: String, tooltip: String, control: NSView) {
         let field = NSTextField(labelWithString: label)
         field.alignment = .right
@@ -291,33 +335,35 @@ final class SettingsWindow {
         settings.strictModifierMatching = sender.state == .on
     }
 
-    @objc private func toggleZoneMap(_ sender: NSButton) {
-        settings.showZoneMap = sender.state == .on
-    }
 
     @objc private func toggleDisplayLayouts(_ sender: NSButton) {
         settings.restoreDisplayLayouts = sender.state == .on
         displayLayoutChanged?()
     }
 
-    @objc private func toggleMarks(_ sender: NSButton) {
-        settings.markTiledWindows = sender.state == .on
-        marksChanged?()
+    @objc private func pickSpaceIndicator(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let style = SpaceIndicatorStyle(rawValue: raw)
+        else { return }
+        settings.spaceIndicatorStyle = style
+        spaceIndicatorChanged?()
     }
 
-    @objc private func toggleAdopt(_ sender: NSButton) {
-        settings.adoptWindows = sender.state == .on
-        adoptToleranceControl?.isEnabled = settings.adoptWindows
+    @objc private func pickWindowMarks(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              let style = WindowMarks(rawValue: raw)
+        else { return }
+        settings.windowMarks = style
+        marksChanged?()
     }
 
     @objc private func pickAdoptTolerance(_ sender: NSPopUpButton) {
         if let value = sender.selectedItem?.representedObject as? Double {
             settings.adoptTolerance = value
+            settings.adoptWindows = true
+        } else {
+            settings.adoptWindows = false
         }
-    }
-
-    @objc private func toggleSnapEdge(_ sender: NSButton) {
-        settings.snapEdgeToZones = sender.state == .on
     }
 
     @objc private func pickGap(_ sender: NSPopUpButton) {
@@ -343,9 +389,20 @@ final class ShortcutRecorder: NSButton {
     var onChange: ((Shortcut?) -> Void)?
     /// True while capturing keys (used to suspend global hot keys).
     var onRecordingChanged: ((Bool) -> Void)?
+    /// Clicking outside the recorder while it is waiting for keys clears the
+    /// shortcut instead of keeping the old one. Used by the Space shortcuts,
+    /// where no shortcut means the action is off.
+    var clearsOnOutsideClick = false
+    /// A modifier pressed and released on its own is a complete shortcut.
+    var allowsModifierOnly = false
 
     private var monitor: Any?
+    private var clickMonitor: Any?
     private var windowObservers: [NSObjectProtocol] = []
+    private var capsHeld = false
+    private var modifierCandidate = false
+    private var modifierCaps = false
+    private var pendingModifiers: NSEvent.ModifierFlags = []
     /// Only one recorder captures keys at a time.
     private static weak var active: ShortcutRecorder?
 
@@ -382,20 +439,129 @@ final class ShortcutRecorder: NSButton {
             for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
                 windowObservers.append(NotificationCenter.default.addObserver(
                     forName: name, object: window, queue: .main
-                ) { [weak self] _ in self?.stopRecording() })
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    self.stopRecording(clear: self.clearsOnOutsideClick)
+                })
             }
         }
         // Also covers a window that never became key.
         windowObservers.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.stopRecording() })
+        ) { [weak self] _ in
+            guard let self else { return }
+            self.stopRecording(clear: self.clearsOnOutsideClick)
+        })
         title = "Press keys…"
+        capsHeld = false
+        modifierCandidate = false
+        modifierCaps = false
+        pendingModifiers = []
         onRecordingChanged?(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        let events: NSEvent.EventTypeMask = allowsModifierOnly
+            ? [.keyDown, .keyUp, .flagsChanged]
+            : [.keyDown, .keyUp]
+        monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
             guard let self else { return event }
-            self.capture(event)
-            return nil   // consume the key while recording
+            if event.type == .flagsChanged {
+                self.captureModifierChange(event)
+                return nil
+            }
+            if event.keyCode == kVK_F18 {
+                if event.type == .keyDown {
+                    self.capsHeld = true
+                    if self.allowsModifierOnly {
+                        self.modifierCandidate = true
+                        self.modifierCaps = true
+                    }
+                    self.updateRecordingTitle()
+                } else {
+                    self.capsHeld = false
+                    if self.allowsModifierOnly {
+                        self.finishModifierTapIfReleased(flags: event.modifierFlags)
+                    } else {
+                        self.updateRecordingTitle()
+                    }
+                }
+                return nil
+            }
+            if event.type == .keyDown {
+                if self.allowsModifierOnly { self.cancelModifierTap() }
+                self.capture(event)
+            }
+            return nil   // consume keys while recording
         }
+        // A click anywhere else ends the recording. Without a recorded key it
+        // clears the shortcut (and so disables its action) when requested.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            guard let self, self.monitor != nil else { return event }
+            if event.window === self.window,
+               self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
+                return event   // the recorder itself; keep waiting
+            }
+            self.stopRecording(clear: self.clearsOnOutsideClick)
+            return event
+        }
+    }
+
+    /// Standard modifiers arrive as flagsChanged, not key events. A press and
+    /// release with no key is a modifier-only shortcut.
+    private func captureModifierChange(_ event: NSEvent) {
+        guard allowsModifierOnly else { return }
+        let standard = event.modifierFlags.intersection(Shortcut.supportedModifiers)
+        if !standard.isEmpty || capsHeld {
+            modifierCandidate = true
+            pendingModifiers.formUnion(standard)
+            updateRecordingTitle()
+        } else {
+            finishModifierTap()
+        }
+    }
+
+    private func finishModifierTapIfReleased(flags: NSEvent.ModifierFlags) {
+        if flags.intersection(Shortcut.supportedModifiers).isEmpty {
+            finishModifierTap()
+        } else {
+            updateRecordingTitle()
+        }
+    }
+
+    private func finishModifierTap() {
+        guard modifierCandidate else { return }
+        let flags = pendingModifiers
+        let caps = modifierCaps
+        modifierCandidate = false
+        modifierCaps = false
+        pendingModifiers = []
+        guard !flags.isEmpty || caps else {
+            updateRecordingTitle()
+            return
+        }
+        let recorded = Shortcut(keyCode: Shortcut.modifierOnlyKeyCode,
+                                modifiers: flags.rawValue, display: "",
+                                capsLock: caps, modifierOnly: true)
+        stopRecording()
+        shortcut = recorded
+        onChange?(recorded)
+    }
+
+    private func cancelModifierTap() {
+        modifierCandidate = false
+        modifierCaps = false
+        pendingModifiers = []
+        updateRecordingTitle()
+    }
+
+    private func updateRecordingTitle() {
+        guard allowsModifierOnly else {
+            title = capsHeld ? "⇪ Press keys…" : "Press keys…"
+            return
+        }
+        var prefix = (modifierCaps || capsHeld) ? "⇪" : ""
+        prefix += Shortcut.symbols(for: pendingModifiers)
+        title = prefix.isEmpty ? "Press keys…" : prefix + " Press keys…"
     }
 
     private func capture(_ event: NSEvent) {
@@ -411,25 +577,38 @@ final class ShortcutRecorder: NSButton {
             return
         }
         let modifiers = event.modifierFlags.intersection(Shortcut.supportedModifiers)
-        guard Shortcut.isRecordable(keyCode: code, modifiers: modifiers) else {
+        guard Shortcut.isRecordable(keyCode: code, modifiers: modifiers,
+                                    capsLock: capsHeld) else {
             NSSound.beep()
             return
         }
-        let characters = (event.charactersIgnoringModifiers ?? "").uppercased()
-        let display = characters.isEmpty ? "Key\(code)" : String(characters.prefix(1))
+        let display = Shortcut.displayName(for: code,
+                                          characters: event.charactersIgnoringModifiers ?? "")
+        let capsLock = capsHeld
         stopRecording()
-        let recorded = Shortcut(keyCode: code, modifiers: modifiers.rawValue, display: display)
+        let recorded = Shortcut(keyCode: code, modifiers: modifiers.rawValue, display: display,
+                                capsLock: capsLock)
         shortcut = recorded
         onChange?(recorded)
     }
 
-    private func stopRecording() {
+    private func stopRecording(clear: Bool = false) {
         let wasRecording = monitor != nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
         if Self.active === self { Self.active = nil }
+        capsHeld = false
+        modifierCandidate = false
+        modifierCaps = false
+        pendingModifiers = []
+        if clear, wasRecording {
+            shortcut = nil
+            onChange?(nil)
+        }
         updateTitle()
         if wasRecording { onRecordingChanged?(false) }
     }
@@ -449,12 +628,14 @@ final class ModifierRecorder: NSButton {
         didSet { updateTitle() }
     }
     var onChange: ((DragModifier) -> Void)?
+    var onRecordingChanged: ((Bool) -> Void)?
 
     private var monitor: Any?
     private var windowObservers: [NSObjectProtocol] = []
     /// Only one recorder captures keys at a time.
     private static weak var active: ModifierRecorder?
     private var captured: CGEventFlags = []
+    private var sawCaps = false
 
     /// Stop another recorder (e.g. a shortcut recorder) that is capturing.
     static func stopActive() { active?.stopRecording() }
@@ -497,16 +678,38 @@ final class ModifierRecorder: NSButton {
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in self?.stopRecording() })
         captured = []
+        sawCaps = false
         title = "Press modifier…"
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { [weak self] event in
+        onRecordingChanged?(true)
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.flagsChanged, .keyDown, .keyUp]
+        ) { [weak self] event in
             guard let self else { return event }
+            if event.type == .keyUp {
+                if event.keyCode == kVK_F18 {
+                    if self.captured.isEmpty { self.finishRecording() }
+                    else { self.updateRecordingTitle() }
+                }
+                return nil
+            }
             if event.type == .keyDown {
-                if event.keyCode == kVK_Escape { self.stopRecording() }
+                if event.keyCode == kVK_Escape {
+                    self.stopRecording()
+                } else if event.keyCode == kVK_F18 {
+                    self.sawCaps = true
+                    self.updateRecordingTitle()
+                }
                 return nil   // consume keys while recording
             }
             self.capture(event)
             return nil
         }
+    }
+
+    private func updateRecordingTitle() {
+        let caps = sawCaps ? "⇪" : ""
+        let flags = DragModifier(flags: captured)?.symbols ?? ""
+        title = caps.isEmpty && flags.isEmpty ? "Press modifier…" : caps + flags
     }
 
     private func capture(_ event: NSEvent) {
@@ -515,14 +718,14 @@ final class ModifierRecorder: NSButton {
             .intersection(DragModifier.supported)
         if !supported.isEmpty {
             captured.formUnion(supported)
-            title = DragModifier(flags: captured)?.symbols ?? "Press modifier…"
+            updateRecordingTitle()
         } else if !captured.isEmpty {
             finishRecording()
         }
     }
 
     private func finishRecording() {
-        guard let recorded = DragModifier(flags: captured) else {
+        guard let recorded = DragModifier(flags: captured, capsLock: sawCaps) else {
             stopRecording()
             return
         }
@@ -532,12 +735,15 @@ final class ModifierRecorder: NSButton {
     }
 
     private func stopRecording() {
+        let wasRecording = monitor != nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
         if Self.active === self { Self.active = nil }
+        sawCaps = false
         updateTitle()
+        if wasRecording { onRecordingChanged?(false) }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

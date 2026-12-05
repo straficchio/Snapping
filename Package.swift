@@ -5,8 +5,14 @@ let package = Package(
     name: "Snapping",
     platforms: [.macOS(.v13)],
     targets: [
+        .target(
+            name: "SkyLightBridge",
+            path: "Sources/SkyLightBridge",
+            linkerSettings: [.linkedFramework("Foundation")]
+        ),
         .executableTarget(
             name: "Snapping",
+            dependencies: ["SkyLightBridge"],
             path: "Sources/Snapping"
         ),
         .testTarget(

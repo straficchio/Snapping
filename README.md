@@ -5,329 +5,245 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar (grid icon). Version 1.7.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.8.
 
-## Mechanics
+## Install
 
-- **Drag modifier** (default ⌘ Command, any combination of ⌘⌃⌥⇧): windows
-  only snap while it is held. Releasing it mid-drag cancels the preview. Click
-  the control in Settings and press the keys to record a new combination.
-  By default any combination that contains the modifier triggers; **Strict
-  Modifier Matching** (off by default) requires exactly that combination, so
-  adding another ⌘⌃⌥⇧ key cancels the preview.
-- **Zone map** (off by default, optional): while dragging, all 18 snap targets
-  (plus any void zones) are drawn as faint outlines (widths ⅓ / ½ / ⅔ ×
-  left/right × top-half/bottom-half/full-height), with the active target
-  highlighted by a translucent preview.
-- **Void zone**: beside a tiled window that doesn't span the full width (or
-  height), an extra target fills the uncovered space — otherwise a tile wider
-  than half would leave no landing zone for the remainder. It is offered full
-  height and split vertically into top/bottom halves, and only along a window's
-  seam and within that window's extent (no accidental full-width bands).
-  Fixed-grid targets that still fit beside the tile are preserved, so ⅓ and
-  quarter targets remain available inside the void; the void takes over only
-  where a grid target would land on the tile. Beside a ⅓ tile the two-thirds
-  remainder is narrowed to the centre ⅓ next to the tile: the outer ⅓ is
-  already a grid zone, so the wide ⅔ no longer hides the centre tile.
+1. Download `Snapping-v1.8.zip` from
+   [Releases](https://github.com/straficchio/Snapping/releases).
+2. Unzip it and move `Snapping.app` to `/Applications`.
+3. Open the app. On first launch it asks for Accessibility permission
+   (“Device Control and Data Access” on recent macOS). Grant it in System
+   Settings → Privacy & Security → Accessibility, then launch the app again if
+   it did not start snapping immediately.
+4. Optionally enable **Launch at Login** in Snapping’s settings.
+
+The release asset is signed with a Developer ID certificate, notarized and
+stapled, so Gatekeeper opens it normally. Updating replaces the app bundle; the
+Accessibility grant is tied to the signing identity and survives the update.
+
+## Use
+
+### Snap a window
+
+- **Drag modifier** (default ⌘ Command; any combination of ⌘⌃⌥⇧): windows only
+  snap while it is held. Releasing it mid-drag cancels the preview. Record a new
+  combination in Settings: click the modifier control and press the keys.
+- **Strict Modifier Matching** (off by default) requires exactly the recorded
+  combination; otherwise any combination that contains it triggers.
+- **Snap targets**: the screen is divided into 18 landing zones — widths ⅓ / ½ /
+  ⅔ × left/right × top half/bottom half/full height. Drag near a screen edge or
+  into a corner and release on the highlighted preview.
+- **Void zones**: beside a tiled window that does not span the full width or
+  height, an extra target fills the uncovered space. It follows the window’s
+  seam and extent, is split into top/bottom halves, and keeps grid targets that
+  still fit beside the tile. Beside a ⅓ tile the wide remainder is narrowed to
+  the centre ⅓ so the outer grid zone stays reachable.
 - **Selection** is a pure function of the cursor position: distance from a side
-  edge picks the width (⅓ near the edge, ½ further in, ⅔ near the middle);
-  cursor in the top/bottom 35% picks top/bottom half, middle gives full height.
-  Same position always gives the same zone.
-- **Menu bar / top 50 pt below the menu bar** → fill screen (not native fullscreen).
-- **Hover an already-snapped window's edge band** → split its region in two
-  (quarters); the neighbor takes the complement.
-- **Gaps**: full gap at screen edges; each window leaves half a gap at shared
-  internal edges, so neighbors sit exactly one gap apart. Gap 0 tiles exactly.
-- **Window markers** (on by default): a 4 pt (2 pt radius) dot in the system
-  window-background colour at the top-left corner of every tiled window, set
-  slightly outside the rounded frame so it reads as part of it, and a 2 pt
-  outline in the same colour around a centered window, set 2 pt clear of it and
-  following the system's rounded corners.
-  Windows covered by another window get no mark. A window loses its mark only
-  while it is actually being moved or resized; the others keep theirs.
-- **Adoption** (on by default): windows that are already sitting on a zone
-  when Snapping starts — grid zones or the fill-screen target, within the
-  adoption margin (default 4 pt) — are treated as tiled and aligned exactly to
-  that zone. Tiles and centered windows are remembered per window, so leaving a
-  Space and coming back restores a layout that was adjusted off the stock grid;
-  only windows never managed are adopted from the zones on arrival. The
-  pre-adoption frame is kept, so dragging a window away restores its size if
-  that option is on. Dialogs, sheets,
-  floating panels and native full-screen windows are never adopted.
+  edge picks the width, the top/bottom 35% picks a half, the middle gives full
+  height. The same position always gives the same zone.
+- **Menu bar / top 50 pt** below the menu bar fills the screen (not native
+  fullscreen).
+- **Gaps**: a full gap at screen edges and half a gap at shared internal edges,
+  so neighbours sit exactly one gap apart. Gap 0 tiles exactly.
+- **Window markers** (Tiles and center by default): a dot at the top-left
+  corner of every tiled window and an outline around a centred one. Only tiles
+  keeps the dots and omits the centred outline; Off hides both. Covered windows
+  lose their mark; a window loses its mark only while it is being moved or
+  resized.
+- **Adoption** (on by default): when Snapping starts, windows already within the
+  chosen distance of a zone (default 4 pt, or Never) are treated as tiled and
+  aligned to it. A zone occupied by a tiled window is never adopted by another
+  window. Dialogs, sheets, floating panels and native full-screen windows are
+  never adopted.
 
 ### Window interactions (modifier held)
 
-- **Constrained resize**: drag a shared edge (or corner) between tiled windows —
-  the grid line(s) move and every window touching them resizes live, respecting
-  minimum sizes. A corner moves both lines, including the diagonal tile at a
-  four-window junction. Presses in the gap seam work too. Releasing the modifier
-  mid-drag reverts. When a dragged edge has no neighbouring window, the empty
-  zone beside it is highlighted while dragging and, on release, the window
-  expands to fill it (a 10 pt magnet also snaps the edge to zone lines).
-- **Edge snap**: modifier-double-click a shared edge — it jumps to the nearest
-  stock zone division (⅓ / ½ / ⅔ across, ½ vertically), resizing the windows on
-  both sides.
-- **Swap**: drag a tiled window onto another tiled window's interior — they
+- **Constrained resize**: drag a shared edge or corner between tiled windows.
+  The grid line(s) move and every window touching them resizes live, respecting
+  minimum sizes. Releasing the modifier mid-drag reverts. An edge with no
+  neighbour highlights the empty zone beside it and expands into it on release;
+  a 10 pt magnet also snaps the edge to zone lines.
+- **Edge snap**: modifier-double-click a shared edge to move it to the nearest
+  stock division (⅓ / ½ / ⅔ across, ½ vertically), resizing both sides.
+- **Swap**: drag a tiled window onto another tiled window’s interior; they
   exchange regions on release.
-- **Takeover**: drag a free window onto a tiled window's interior — the tiled
-  one becomes free at the dragged window's original position and size, and the
-  free one takes the region. When the dragged window was a centered one, the
-  tile that lands in the centre is brought to the front.
-- **Center**: modifier-double-click any window's title bar — tiled or free, it
-  is enlarged to 80% of the screen (keeping the screen's proportions), centered
-  on the work area and brought to the front. Double-click again undoes the
-  centering: the window returns to the exact position and size it had just
-  before (its tile, or its free frame). Only one window is centred on a
-  display at a time: centring another sends the old centre back to its tile,
-  or swaps it with the new window when it had no tile.
-- **Center resize**: drag an edge of a centered window — it resizes about its
-  fixed center; a corner resizes both dimensions, following the diagonal
-  resize cursor out to the rounded corner.
-- **Edge snap-resize**: drag an edge of a free window — the dragged edge follows
-  the corresponding edge of the highlighted landing zone, live.
+- **Takeover**: drag a free window onto a tiled window; the tiled one becomes
+  free at the dragged window’s original position and the free one takes the
+  region.
+- **Center**: modifier-double-click a title bar to enlarge the window to 80% of
+  the screen, centred and brought to the front. Double-click again to undo it
+  exactly. Only one window is centred per display.
+- **Center resize**: drag an edge of a centred window; it resizes about its
+  fixed centre.
 - **Drag away**: dragging a snapped window without the modifier detaches it;
-  with "Restore Size When Dragging Away" enabled it returns to its pre-snap
-  frame anchored under the cursor.
+  with **Restore Size When Dragging Away** enabled it returns to its pre-snap
+  frame under the cursor.
 
-- **Snap all**: menu item / global shortcut — every open window on the current
-  Space is moved to the closest free landing zone on its screen (best-matching
-  windows choose first; equal matches go to the same window every time).
-  Windows with no zone left stay free. A lone window on a screen may also take
-  the whole screen, but only when it is already larger than the biggest grid
-  zone (the 2/3 one). Dialogs, sheets, panels and full-screen windows are left
-  alone.
-- **Bring to Center**: menu item / global shortcut — centers the focused window
-  exactly like a modifier-double-click on its title bar (and un-centers it if it
-  is already centered). Dialogs and full-screen windows are left alone.
-- **Display-set layout memory** (on by default): Snapping remembers the tiled
-  windows of each display arrangement and Space. When the same displays return
-  in the same arrangement (unplug/replug), the current Space
-  moves its remembered windows to their remembered tiles immediately; every
-  other Space with a layout under that set restores the first time it is
-  activated. Only remembered windows move — every other window stays free. No
-  Snap All and no adoption run automatically, and a changed arrangement or
-  resolution is a different set, so it does not restore. The memory lasts for
-  the app session only: nothing is written to disk and a relaunch starts
-  empty. Frames are stored relative to each display's visible area and clamped
-  if the Dock or menu bar changed. A click or drag before a pending Space
-  restore cancels it. The private CoreGraphics Space API is only used when its
-  symbols exist; without it Spaces are identified by their visible windows and
-  only the current Space can be remembered. Displays that use separate Spaces
-  are treated as one visible desktop in this version.
-- **Display changes**: adding, removing or rearranging displays hides any
-  overlay, drops tiles whose windows are gone, re-resolves which display every
-  tile is on, and applies the display-set layout memory above.
+### Snap All and Bring to Center
 
-Edge/body resize interactions use an active event tap so the native
-resize/zoom is suppressed while we drive frames; ordinary moves stay native.
+- **Snap all** (menu / global shortcut, default ⌃⌥⇧⌘S): moves every open window
+  on the current Space to the closest free landing zone on its screen.
+  Best-matching windows choose first; equal matches go to the same window every
+  time. Windows with no zone left stay free. A lone window that is already
+  larger than the biggest grid zone may also take the whole screen. Dialogs,
+  sheets, panels and full-screen windows are left alone.
+- **Bring to Center** (menu / global shortcut, default ⌃⌥⇧⌘T): centres the
+  focused window, or un-centres it, like a modifier-double-click on its title
+  bar.
 
-## Build & run
+### Display-set layout memory
 
-```sh
-./Scripts/make_app.sh     # swift build -c release + assemble .build/Snapping.app
-open .build/Snapping.app
-swift test                # unit tests for the zone, layout and settings logic
-```
+Snapping remembers the tiled windows of each display arrangement and Space for
+the current app session. When the same displays return in the same arrangement
+(unplug/replug), the current Space moves its remembered windows to their
+remembered tiles immediately; every other Space with a layout under that set
+restores the first time it is activated.
 
-Pushing a `v*` tag (or running the **Build** workflow manually) produces an
-unsigned `.app` zip as a GitHub Actions artifact. The release asset is then made
-locally from that artifact with `Scripts/publish_release.sh`: it signs the app
-with the Developer ID Application certificate, notarizes and staples it. The CI
-artifact itself stays unsigned. `SKIP_SIGN=1` skips codesigning and writes to
-`.build/ci/`, so an unsigned build can never replace the locally signed bundle
-(the Accessibility grant is tied to its signature).
+- Only remembered windows move. Every other window stays free; no Snap All and
+  no adoption run automatically.
+- A changed arrangement or resolution is a different display set and does not
+  restore.
+- A missing or minimised window leaves its tile empty.
+- A click or drag before a pending Space restore cancels it.
+- Frames are stored relative to each display’s visible area and clamped if the
+  Dock or menu bar changed.
+- macOS can take a few seconds to settle a display change; Snapping re-checks
+  restored frames for a few seconds so an app that resizes itself late does not
+  leave windows overlapping.
+- The memory is in-memory only. Nothing is written to disk; a relaunch starts
+  empty.
+- **Restore Layouts When Displays Return** (on by default) controls this
+  feature.
 
-On first launch, grant the accessibility permission ("Device Control and Data
-Access" on recent macOS). The build script signs with a local development
-certificate (`Scripts/dev-cert/`, created once) so the permission survives
-rebuilds; without it the signature is ad-hoc and the grant resets per build. The
-bundle is assembled beside the target and swapped in only once it is complete,
-so a failed build never leaves a half-written app, and it is signed with the
-hardened runtime.
+### Caps Lock as a modifier
 
-## Release and integration branches
+Caps Lock can be recorded in the drag modifier and in any global shortcut. When
+at least one recording uses it, Snapping remaps Caps Lock to F18 through the HID
+`UserKeyMapping`; the key no longer locks caps and its LED stays off. Remove it
+from every recording (or quit) and Caps Lock returns.
 
-`main` only ever contains released code. Work happens on an **integration
-branch**:
-
-1. **Start the next cycle.** After a release and its cleanup, create the next
-   integration branch from `main`, one minor version above the release (`1.5`
-   after `v1.4`), check it out locally and bump the version on it.
-2. **Work there.** Fixes, additions and features all go on that branch. Push it
-   to `origin` when asked; `main` is not touched.
-3. **Release.** Run `Scripts/release.sh 1.7`. It pushes the integration branch,
-   squash-merges it onto `main` as one commit, tags `v1.7`, pushes `main` and the
-   tag, waits for the Build workflow, then signs, notarizes, staples and
-   publishes the release asset. The squash commit's body lists each of the
-   branch's commit subjects on its own line. `--dry-run` prints the plan without
-   changing anything; `--resume` finishes an existing tag after a failed
-   workflow or an interrupted publish.
-4. **Clean up.** Delete the integration branch locally (`git branch -D 1.7`) and
-   on `origin`, then start the next branch from the new `main`.
-
-The version on the integration branch is the version that will be released:
-`CFBundleShortVersionString` and `CFBundleVersion` in `Scripts/make_app.sh`, the
-fallback in `AppInfo.swift`, and the version line in this README.
-
-### Signing and notarizing a release
-
-CI only builds and tests the app; its artifact is unsigned. The release asset is
-signed locally, so the Developer ID certificate and the notary credentials never
-go to GitHub.
-
-Prerequisites (once):
-
-- A **Developer ID Application** certificate in the login keychain. The script
-  picks the first one; set `SIGN_IDENTITY` to choose another.
-- Notary credentials in a keychain profile named `snapping-notary` (or set
-  `NOTARY_PROFILE`). Use either an **app-specific password** or an App Store
-  Connect **API key**.
-
-  The app-specific password is generated (not your Apple ID password) at
-  appleid.apple.com → Sign-In and Security → App-Specific Passwords; two-factor
-  authentication must be on, and it is shown only once. Omit `--password` and
-  `notarytool` asks for it with a secure prompt:
+- In the drag modifier recorder, press Caps Lock as part of the combination,
+  alone or with ⌘⌃⌥⇧. The modifier is shown as `⇪`.
+- In a shortcut recorder, press Caps Lock, then the key; the shortcut is shown
+  as `⇪` followed by the key. The event tap matches it globally and swallows
+  the key, so a Caps Lock shortcut is not sent to the focused app.
+- The event tap turns F18 back into the modifier and eats the key. The remap
+  needs Accessibility; without the tap, Snapping gives Caps Lock back.
+- If Caps Lock is already remapped by another tool (Hyperkey, Karabiner or a
+  manual `hidutil` mapping), Snapping warns when a recorder starts; it does not
+  take the mapping over. Quit or remove the other tool and record again.
+- A crash can leave Caps Lock remapped until you log out or run:
 
   ```sh
-  xcrun notarytool store-credentials snapping-notary \
-    --apple-id "you@example.com" --team-id "TEAMID"
+  hidutil property --set '{"UserKeyMapping":[]}'
   ```
 
-  For an API key, create one in App Store Connect → Users and Access →
-  Integrations → App Store Connect API, download the `.p8` once, then:
+### Cycling Spaces
+
+**Switch to Next Space Shortcut** (unset by default) cycles to the next normal
+desktop of the display under the mouse pointer, wrapping from the last one to
+the first.
+
+- Click the shortcut control and press the keys to set it, or tap a modifier
+  (Caps Lock included) and release it without pressing another key. The
+  modifier-only form switches on release, ignores a hold longer than 500 ms,
+  and is only available for this action.
+- The modifier-only form also works while a window is held with the mouse
+  button down. The switch carries that window to the destination Space, keeps
+  it in front of the windows already there, and the drag continues, so it can
+  be dropped there.
+- Click the control and then click anywhere else to clear it. With no
+  shortcut the global hot key is off, but **Switch to Next Space** still works
+  from the menu.
+- A key combination is registered as a global hot key; a modifier tap is
+  matched by the event tap. Neither needs Snapping to be frontmost.
+- Snapping switches with SkyLight’s bridged window-management operations — the
+  same three requests the Dock sends: show the destination Space, make it
+  current, hide the other normal desktops. On macOS 27 the plain
+  `SLSShowSpaces`/`SLSHideSpaces` calls are refused outside the Dock, and
+  setting the current Space alone leaves the windows of several Spaces on
+  screen; the bridged operations are accepted. On a release without them,
+  Snapping falls back to the direct CoreGraphics switch. No system shortcut is
+  created, enabled or changed.
+- Full-screen and Split View Spaces are detected from their Space type and
+  skipped; the cycle covers normal desktops only. If one of them is current,
+  the next action leaves it and goes to the next normal desktop in Mission
+  Control order.
+
+### Menu and settings
+
+The menu-bar item can show the plain icon (the default), only the current
+desktop of each display, or every desktop. In the desktop views each square
+carries its desktop number, grouped by display. With all desktops shown, the
+current one is filled black with a white number and the others are outlined;
+with only the active desktops, the current one is outlined too. The outline
+follows the menu-bar foreground color. Full-screen and Split View Spaces are
+not numbered desktops and are not shown.
+
+The menu contains **Snapping Active**, **Snap All Windows**, **Bring to
+Center**, **Switch to Next Space**, **Settings…** (⌘,), **Check macOS
+Tiling Settings…** (macOS 15+) and **Quit**.
+
+Settings options, each with a tooltip:
+
+- launch at login;
+- Show Spaces in Menu bar: Icon, Only active or All spaces;
+- drag modifier and strict modifier matching;
+- restore size when dragging away;
+- restore tiles when displays return;
+- mark managed windows: Off, Only tiles or Tiles and center;
+- adopt windows when in a zone within 2, 4, 8, 12 or 20 pt, or Never;
+- gap;
+- switch to next Space shortcut;
+- the two window-action shortcuts (click, press keys; Esc cancels, Delete or
+  clicking outside clears; Caps Lock can be recorded as their modifier);
+- debug logging.
+
+On macOS 15 and later, on launch, when the drag modifier changes and from
+**Check macOS Tiling Settings…**, Snapping checks macOS’s own window tiling and
+warns about settings that fight the drag gesture.
+
+### Troubleshooting
+
+- **Clicks or keys stall**: stop the event tap without quitting by resetting
+  Accessibility:
 
   ```sh
-  xcrun notarytool store-credentials snapping-notary \
-    --key /path/to/AuthKey_XXXXXXXXXX.p8 \
-    --key-id XXXXXXXXXX --issuer "TEAM-API-ISSUER-UUID"
+  tccutil reset Accessibility app.snapping.Snapping
   ```
 
-  The issuer is omitted for an Individual API key. The key's contents are
-  copied into the Keychain item, so the `.p8` can be deleted afterwards; it is
-  needed again only to set up another Mac.
-- `gh` authenticated for the repository.
+  The app notices within about two seconds and stops the tap. Quit and relaunch
+  the fixed build, then grant Accessibility again.
+- **Debug logging**: off by default. Enable it in Settings to write actions and
+  window moves to `~/Library/Logs/Snapping.log`. Slow event-tap callbacks are
+  logged as `slow event type N: X ms`.
+- **Space cycling does nothing**: the private CoreGraphics Space symbols are
+  missing or changed on this macOS; the app logs it and leaves the shortcuts
+  inert.
+- **Caps Lock stays remapped after a crash**: run the `hidutil` reset command
+  above, or log out.
 
-`Scripts/release.sh` runs this step automatically. To redo only the publish step
-for an existing tag after, say, a notarization failure:
+## APIs and permissions
 
-```sh
-Scripts/publish_release.sh v1.7
-```
-
-Pass a notes file (`Scripts/publish_release.sh v1.7 release-notes.md`) to
-control the text; without one, the new release gets GitHub-generated notes.
-
-The script:
-
-- finds the newest successful Build run for the tag and checks that its commit
-  is the tag;
-- downloads the `Snapping-vX.Y` artifact and checks the bundle identifier and
-  version;
-- signs with `Developer ID Application` using `--options runtime --timestamp`;
-- submits the app to the notary service, waits, staples and validates it, then
-  checks it with `spctl`;
-- zips it with `ditto` and creates the release, or replaces the existing asset.
-  A new release gets generated notes unless a file is supplied; an existing
-  release keeps its notes unless a file is supplied.
-
-Release notes for a signed build should say the app is signed, notarized and
-stapled; the old “Open Anyway” step no longer applies. Users still grant
-Accessibility on first launch.
-
-## Menu and settings
-
-The menu bar item contains:
-
-- **Snapping Active** (checkbox) — unchecking temporarily disables snapping.
-  With no accessibility permission the item becomes an
-  "Accessibility Permission Required — Click to Grant" action.
-- **Snap All Windows to Nearest Zone** — shows its global shortcut (default
-  ⌃⌥⇧⌘S).
-- **Bring to Center** — shows its global shortcut (default ⌃⌥⇧⌘T).
-- **Settings…** (⌘,) — opens the settings window, always centered on screen.
-- **Check macOS Tiling Settings…** (macOS 15+) — runs the check described below
-  on demand.
-- **Quit Snapping** (⌘Q).
-
-Settings window options (each with a tooltip): launch at login, drag modifier
-(click and press the keys), strict modifier matching (default off — any
-combination containing the modifier triggers), restore size when dragging away, restore layouts when displays
-return (default on — see display-set layout memory), show zone map while dragging, mark managed
-windows, adopt windows
-already on a zone (with an adoption margin of 2, 4, 8, 12 or 20 pt), snap free
-window edges to zones (default off — free windows keep the app's native edge
-resize), gap, debug logging (default off — see Debugging), and the two global
-shortcuts (click a shortcut button, then press the new combination; Esc cancels,
-Delete clears).
-
-Fill-screen at the menu bar and snapping to screen sides are always enabled.
-
-On macOS 15 and later, on launch, when the drag modifier is changed, and from
-**Check macOS Tiling Settings…** in the menu, Snapping checks macOS's own window
-tiling. If **“Drag windows to left or right edge of screen to
-tile”** is on, it warns with instructions to disable it (System Settings →
-Desktop & Dock → Windows); if the drag modifier involves Option and **“Hold
-option key while dragging windows to tile”** is on, it warns about that too.
-macOS enables both by default.
-
-The app icon is `Resources/AppIcon-1024.png` (built into `AppIcon.icns`); the
-menu-bar symbol is unchanged.
-
-## Layout
-
-| File | Role |
-|---|---|
-| `EventTap.swift` | active session CGEventTap, event swallowing |
-| `DragProcessor.swift` | modifier-drag / resize / double-click state machine |
-| `ResizeGeometry.swift` | edge hit testing and resize arithmetic (clamping, magnet, shared grid lines) |
-| `SnapAllPlanner.swift` | which window takes which zone in Snap All |
-| `ZoneAdoption.swift` | which windows are already on a zone at start |
-| `TilingIndicator.swift` | the dot drawn on every tiled window |
-| `CenteredBorder.swift` | the outline drawn around a centered window |
-| `Zones.swift` | zone geometry and cursor-based selection |
-| `SnapLayout.swift` | tiled/centered window registry |
-| `DisplaySet.swift` | display identities, display-set key, display-local frames |
-| `DisplayLayoutMemory.swift` | per (display set, Space) layout memory and restore planning |
-| `SpaceBridge.swift` | private Space API bridge + visible-window fallback |
-| `CenterEviction.swift` | which window leaves the centre when another is centred |
-| `PreviewHUD.swift` | active-target preview panel |
-| `ZoneMapOverlay.swift` | full-screen faint zone map |
-| `WindowSystem.swift` | CGWindowList discovery + AX frame control |
-| `Settings.swift` | preferences |
-| `SettingsWindow.swift` | settings window + shortcut recorder |
-| `HotKeys.swift` | global Carbon hot keys |
-| `Geometry.swift` | CG ↔ AppKit coordinate conversion |
-| `AppDelegate.swift` | menu bar item, menu, hot key wiring, permission timer |
-| `Log.swift` | debug log file |
-| `SystemTiling.swift` | reads the macOS window tiling switches |
-| `SnappingActiveMenuItemView.swift` | the "Snapping Active" menu row with the modifier hint |
-| `AppInfo.swift`, `Haptics.swift`, `main.swift` | version, haptic feedback, entry point |
-
-## Debugging
-
-Debug logging is **off by default**; turn on **Enable logging** in Settings to
-record actions and window moves. The file is `~/Library/Logs/Snapping.log`
-(rotated to `Snapping.log.1` at 1 MB), and enabling the option writes a line
-with the app version so a report has its context. Launch arguments: `--settings`
-opens the settings window,
-`--snapshot <path>` (with `--settings`) saves a PNG of it, `--snap-all` runs
-Snap All shortly after launch.
-
-If the event tap ever holds input — clicks or keys stall while the pointer still
-moves — stop it without killing the app by resetting its Accessibility grant
-from a terminal:
-
-```sh
-tccutil reset Accessibility app.snapping.Snapping
-```
-
-The app notices within two seconds and stops the tap; its layout stays in
-memory. Re-grant Accessibility only after relaunching the fixed build.
-
-## Roadmap
-
-- Per-display gap overrides
-- Layout memory across app relaunches (match windows by app and title)
+Snapping reads and changes windows through the **Accessibility API**
+(`AXUIElement`) and asks for the Accessibility permission for that. A
+session-level **`CGEventTap`** drives the drag modifier and edge interactions;
+it also sees Caps Lock’s remapped F18 key. Windows are discovered with
+**`CGWindowList`**. Display identities use **ColorSync** UUIDs. Space
+identification and Space-aware layout memory read the private **CoreGraphics
+Space API** (`CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces`,
+`CGSManagedDisplayGetCurrentSpace`, `CGSCopySpacesForWindows` and
+`CGSGetActiveSpace`), loaded with `dlsym` and feature-detected. Switching a
+Space uses SkyLight’s private **bridged window-management operations**
+(`SLSBridgedShowSpacesOperation`, `SLSBridgedHideSpacesOperation`,
+`SLSBridgedManagedDisplaySetCurrentSpaceOperation`) through SkyLight’s internal
+perform function, with a small C shim in `Sources/SkyLightBridge`. These are the
+same three requests the Dock sends; no system shortcut or system setting is
+changed. The optional Caps Lock modifier writes the HID **`UserKeyMapping`**
+through `hidutil`. Global shortcuts use **Carbon hot keys**; settings live in
+**`UserDefaults`**; **`SMAppService`** implements launch at login. There is no
+network access, no analytics, and window layouts are kept in memory only.
 
 ## License
 

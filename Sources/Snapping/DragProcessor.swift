@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// The modifier-interaction state machine.
 ///
@@ -12,7 +13,6 @@ import AppKit
 ///                     every window touching them resizes. Corners move two
 ///                     lines at once.
 ///   centered window → resize about a fixed center.
-///   free window     → the dragged edge(s) follow the highlighted zone's edges.
 ///
 /// Modifier-double-click on a title bar:
 ///   tiled or free → free size, centered on screen.
@@ -28,7 +28,6 @@ final class DragProcessor {
                                emptyTargets: [Edge: CGRect],
                                startMouse: CGPoint, work: CGRect)
         case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
-        case zoneEdgeResize(edges: [Edge], startFrame: CGRect)
         /// The press was swallowed and the interaction is over: keep
         /// swallowing until the button is released.
         case swallowing
@@ -38,7 +37,7 @@ final class DragProcessor {
     /// later event of the press must be swallowed too.
     private var pressIsSwallowed: Bool {
         switch mode {
-        case .constrainedResize, .centerResize, .zoneEdgeResize, .swallowing: return true
+        case .constrainedResize, .centerResize, .swallowing: return true
         case .idle, .body, .passthrough: return false
         }
     }
@@ -83,7 +82,6 @@ final class DragProcessor {
     /// transition takes over.
     private var restoreVerificationToken = 0
     private let hud = PreviewHUD()
-    private let zoneMap = ZoneMapOverlay()
     private let tilingMarks = TilingIndicator()
     private let centeredBorder = CenteredBorder()
     /// Redraws the tiled-window markers; nil until the tap is started.
@@ -125,6 +123,23 @@ final class DragProcessor {
     private var lastDisplacementCheck: TimeInterval = 0
     private var candidate: SnapCandidate?
     private var mode: Mode = .idle
+    /// Caps Lock, remapped to F18 while it is a recorded modifier.
+    private var capsLockHeld = false
+    /// A shortcut or modifier recorder is waiting for keys; F18 and Caps
+    /// combinations belong to it, not to dragging or the global actions.
+    var isRecordingModifier = false
+    /// Match a Caps Lock combination in the event tap. Returns true when the
+    /// key was consumed.
+    var capsShortcutHandler: ((Int, CGEventFlags) -> Bool)?
+    /// Run the next-Space action when a modifier-only shortcut is released.
+    /// The window ID is the window under an active window press, if any.
+    var modifierOnlySpaceHandler: ((CGWindowID?) -> Void)?
+    private var modifierOnlySpace: Shortcut?
+    private var modifierTap = ModifierTapDetector()
+    /// The window under the current mouse press, kept across Space switches so
+    /// later taps can move it again.
+    private var spaceSwitchDragWindow: CGWindowID?
+    private var spaceSwitchDragPID: pid_t?
     private var lastClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID?)?
     private var lastEdgeClick: (time: TimeInterval, point: CGPoint, windowID: CGWindowID, edge: Edge)?
 
@@ -139,6 +154,8 @@ final class DragProcessor {
 
     func start() -> Bool {
         abandonPress()
+        capsLockHeld = false
+        modifierTap.reset()
         windows.applyMessagingTimeout()
         startMarkTimer()
         startDisplayTracking()
@@ -147,11 +164,28 @@ final class DragProcessor {
 
     func stop() {
         tap.stop()
+        capsLockHeld = false
+        modifierTap.reset()
+        spaceSwitchDragWindow = nil
+        spaceSwitchDragPID = nil
         markTimer?.invalidate()
         markTimer = nil
         tilingMarks.hide()
         centeredBorder.hide()
         abandonPress()
+    }
+
+    /// The Caps Lock modifier setting changed; its key state is no longer
+    /// meaningful.
+    func capsLockSettingChanged() {
+        capsLockHeld = false
+        modifierTap.reset()
+    }
+
+    /// Cache the optional next-Space shortcut and drop any half-finished tap.
+    func nextSpaceShortcutChanged() {
+        modifierOnlySpace = settings.nextSpaceShortcut
+        modifierTap.reset()
     }
 
     /// Master switch from the menu: enable or fully disable snapping.
@@ -168,7 +202,6 @@ final class DragProcessor {
     /// wait for the notification burst to settle before rebuilding the set.
     func screensChanged() {
         hud.hide()
-        zoneMap.hide()
         candidate = nil
         expansion = nil
         restoreVerificationToken += 1
@@ -281,7 +314,6 @@ final class DragProcessor {
     func activeSpaceChanged() {
         abandonPress()
         hud.hide()
-        zoneMap.hide()
         restoreVerificationToken += 1
         if settings.snappingEnabled, settings.restoreDisplayLayouts {
             recordCurrentLayout()
@@ -665,21 +697,24 @@ final class DragProcessor {
         markTimer = timer
     }
 
-    /// Put a dot on every tiled window and a 2 pt outline around a centered
-    /// one, where they are visible on this Space. Windows whose frames are in
-    /// flux during a drag or resize lose their mark; the others keep theirs.
-    /// A window covered by another gets no mark either.
+    /// Put a dot on every tiled window and, when the setting asks for it, a
+    /// 2 pt outline around a centered one, where they are visible on this
+    /// Space. Windows whose frames are in flux during a drag or resize lose
+    /// their mark; the others keep theirs. A window covered by another gets no
+    /// mark either.
     func refreshWindowMarks() {
-        guard settings.snappingEnabled, settings.markTiledWindows else {
+        let style = settings.windowMarks
+        guard settings.snappingEnabled, style != .off else {
             tilingMarks.hide()
             centeredBorder.hide()
             return
         }
+        if style == .tiles { centeredBorder.hide() }
         var hidden: Set<CGWindowID> = []
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
             hidden.formUnion(startFrames.keys)
-        case .centerResize, .zoneEdgeResize:
+        case .centerResize:
             if let target { hidden.insert(target.windowID) }
         case .body:
             // A window that is really being moved changes shape natively; a
@@ -691,9 +726,9 @@ final class DragProcessor {
         let tiled = layout.entries.values.filter {
             $0.placement == .tiled && !hidden.contains($0.windowID)
         }
-        let centered = layout.entries.values.filter {
+        let centered = style == .tilesAndCenter ? layout.entries.values.filter {
             $0.placement == .centered && !hidden.contains($0.windowID)
-        }
+        } : []
         guard !tiled.isEmpty || !centered.isEmpty else {
             tilingMarks.hide()
             centeredBorder.hide()
@@ -715,7 +750,11 @@ final class DragProcessor {
             borders.append((entry.windowID, entry.frame))
         }
         tilingMarks.show(marks)
-        centeredBorder.show(borders)
+        if style == .tilesAndCenter {
+            centeredBorder.show(borders)
+        } else {
+            centeredBorder.hide()
+        }
     }
 
     /// Center (or un-center) the window focused in the frontmost app.
@@ -851,6 +890,8 @@ final class DragProcessor {
                 + "(swallowed: \(pressIsSwallowed), button down: \(down), "
                 + "a mouse down passed on: \(passedOn))")
         guard held else {
+            spaceSwitchDragWindow = nil
+            spaceSwitchDragPID = nil
             abandonPress()
             return
         }
@@ -892,6 +933,7 @@ final class DragProcessor {
 
     private func handle(type: CGEventType, event: CGEvent) -> Bool {
         guard settings.snappingEnabled else { return false }
+        if !tracksNextSpaceTap { modifierTap.reset() }
         let started = ProcessInfo.processInfo.systemUptime
         defer {
             let ms = (ProcessInfo.processInfo.systemUptime - started) * 1000
@@ -905,8 +947,46 @@ final class DragProcessor {
         }
         let location = event.location
         let flags = event.flags
+        // Caps Lock is remapped to F18 while it is the drag modifier. Its key
+        // down/up state is the modifier; swallow the key so apps never see it.
+        if type == .keyDown || type == .keyUp {
+            let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
+            if keyCode == kVK_F18 {
+                // A recorder gets F18 so it can capture Caps Lock as part of
+                // a modifier or shortcut.
+                guard !isRecordingModifier else {
+                    modifierTap.reset()
+                    return false
+                }
+                guard settings.usesCapsLockModifier else {
+                    capsLockHeld = false
+                    modifierTap.reset()
+                    return false
+                }
+                let isDown = type == .keyDown
+                if capsLockHeld != isDown {
+                    capsLockHeld = isDown
+                    snapLog("caps lock modifier \(isDown ? "down" : "up")")
+                    feedModifierTap(flags: flags, capsLock: isDown)
+                    if !isDown { flagsChanged(flags: flags) }
+                }
+                return true
+            }
+            // A real key while the modifier is held means the modifier was
+            // used as a modifier, not tapped on its own.
+            if type == .keyDown { modifierTap.markUsed() }
+            // Caps Lock held and a recorded Caps shortcut matches this key.
+            // Repeats do not fire the action again.
+            if type == .keyDown, capsLockHeld, !isRecordingModifier,
+               event.getIntegerValueField(.keyboardEventAutorepeat) == 0,
+               capsShortcutHandler?(keyCode, flags) == true {
+                return true
+            }
+            return false
+        }
         switch type {
         case .leftMouseDown:
+            modifierTap.markUsed()
             // A mouse down that waited for its answer (event times are on the
             // uptime clock) may have gone on to an app meanwhile. The session's
             // button state tells, see `tapWasInterrupted`: then it is the app's.
@@ -928,12 +1008,26 @@ final class DragProcessor {
                     return false
                 }
             }
-            return mouseDown(at: location, flags: flags)
+            let handled = mouseDown(at: location, flags: flags)
+            if case .body = mode, let target {
+                spaceSwitchDragWindow = target.windowID
+                spaceSwitchDragPID = target.pid
+            } else {
+                spaceSwitchDragWindow = nil
+                spaceSwitchDragPID = nil
+            }
+            return handled
         case .leftMouseDragged:
+            if !allowsModifierTapDuringDrag { modifierTap.markUsed() }
             return mouseDragged(to: location, flags: flags)
         case .leftMouseUp:
-            return mouseUp(at: location, flags: flags)
+            modifierTap.markUsed()
+            let handled = mouseUp(at: location, flags: flags)
+            spaceSwitchDragWindow = nil
+            spaceSwitchDragPID = nil
+            return handled
         case .flagsChanged:
+            feedModifierTap(flags: flags, capsLock: capsLockHeld)
             flagsChanged(flags: flags)
             return false
         default:
@@ -967,7 +1061,7 @@ final class DragProcessor {
         mode = .idle
         // A press over no window prunes only with the modifier, where a seam
         // press may be about to use the layout.
-        if !layout.entries.isEmpty, target != nil || settings.isDragModifierHeld(in: flags) {
+        if !layout.entries.isEmpty, target != nil || isModifierHeld(flags) {
             pruneLayout(liveIDs: snapshot.liveIDs)
         }
         windows.pruneCache(liveIDs: snapshot.liveIDs)
@@ -979,7 +1073,7 @@ final class DragProcessor {
             return false
         }
 
-        let modifierHeld = settings.isDragModifierHeld(in: flags)
+        let modifierHeld = isModifierHeld(flags)
 
         // Modifier-double-click on a title bar (but not on an edge — an edge
         // double-click snaps the boundary instead, see below).
@@ -1074,19 +1168,12 @@ final class DragProcessor {
                         snapLog("centerResize \(edges)")
                     }
                 } else {
-                    // Free window edge. Only take over when the optional
-                    // snap-edge-to-zones behaviour is enabled; otherwise let
-                    // the app's native resize happen.
-                    guard settings.snapEdgeToZones else {
-                        mode = .passthrough
-                        return false
-                    }
-                    mode = .zoneEdgeResize(edges: edges, startFrame: live)
-                    snapLog("zoneEdgeResize \(edges)")
+                    // Free window edge: let the app's native resize happen.
+                    mode = .passthrough
+                    return false
                 }
                 dragActive = true
                 hud.hide()
-                zoneMap.hide()
                 refreshWindowMarks()   // the moving tiles lose their dots
                 return true   // swallow: suppress the native edge resize
             }
@@ -1111,7 +1198,7 @@ final class DragProcessor {
 
     private var isResizing: Bool {
         switch mode {
-        case .constrainedResize, .centerResize, .zoneEdgeResize: return true
+        case .constrainedResize, .centerResize: return true
         case .idle, .body, .passthrough, .swallowing: return false
         }
     }
@@ -1237,24 +1324,6 @@ final class DragProcessor {
             applyFrame(id: target.windowID, frame: frame, whileDragging: true)
             return true
 
-        case .zoneEdgeResize(let edges, let startFrame):
-            if let zone = Zones.zoneOnly(at: location, settings: settings) {
-                var frame = startFrame
-                for edge in edges {
-                    frame = ResizeGeometry.alignedFrame(frame, edge: edge, zone: zone.frame, minSize: minSize)
-                }
-                applyFrame(id: target.windowID, frame: frame, whileDragging: true)
-                if zone != candidate {
-                    candidate = zone
-                    hud.show(frame: zone.frame, belowWindowID: target.windowID, animated: true)
-                    Haptics.levelChange()
-                }
-                if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
-                    showZoneMap(on: screen, belowWindowID: target.windowID)
-                }
-            }
-            return true
-
         case .body:
             if !dragActive {
                 let dx = location.x - startLocation.x
@@ -1263,22 +1332,18 @@ final class DragProcessor {
                 dragActive = true
                 refreshWindowMarks()
             }
-            if settings.isDragModifierHeld(in: flags) {
+            if isModifierHeld(flags) {
                 noteIfDragged(target, throttled: true)
                 // No preview for a drag inside the window (a file, a selection).
                 guard windowDragged else {
                     previewWithheld = true
                     clearCandidate()
-                    zoneMap.hide()
                     return false
                 }
                 previewWithheld = false
                 let next = Zones.candidate(at: location, draggedID: target.windowID,
                                            draggedTiled: layout.isTiled(target.windowID),
                                            layout: layout, settings: settings)
-                if settings.showZoneMap, let screen = Geometry.screen(containing: location) {
-                    showZoneMap(on: screen, belowWindowID: target.windowID)
-                }
                 if next != candidate {
                     snapLog("candidate \(next.map { "\($0.kind) \($0.frame)" } ?? "nil") at (\(Int(location.x)), \(Int(location.y)))")
                     candidate = next
@@ -1292,7 +1357,6 @@ final class DragProcessor {
             } else {
                 previewWithheld = false
                 clearCandidate()
-                zoneMap.hide()
                 detachIfMoved(target, at: location, throttled: true)
             }
             return false
@@ -1350,8 +1414,65 @@ final class DragProcessor {
         if windowDragged { refreshWindowMarks() }
     }
 
+    private var tracksNextSpaceTap: Bool {
+        !isRecordingModifier && modifierOnlySpace != nil
+    }
+
+    /// The mouse is down on a window. The modifier-only shortcut may fire
+    /// here; it then abandons the snap sequence, switches, and moves that
+    /// window to the new Space. A click on the desktop has no window and
+    /// cannot trigger the switch.
+    private var allowsModifierTapDuringDrag: Bool {
+        spaceSwitchDragWindow != nil
+    }
+
+    /// Feed the current modifier state to the tap detector. The completed tap
+    /// runs the next-Space action only when it matches the recorded shortcut.
+    private func feedModifierTap(flags: CGEventFlags, capsLock: Bool) {
+        guard tracksNextSpaceTap else {
+            modifierTap.reset()
+            return
+        }
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue))
+            .intersection(Shortcut.supportedModifiers)
+        if let tap = modifierTap.update(flags: modifiers, capsLock: capsLock) {
+            if ModifierTapDetector.matches(modifierOnlySpace, tap: tap) {
+                let windowID = spaceSwitchDragWindow
+                let pid = spaceSwitchDragPID
+                if windowID != nil { abandonPress() }
+                modifierOnlySpaceHandler?(windowID)
+                if let windowID, let pid {
+                    bringToFrontAfterSpaceSwitch(pid: pid, windowID: windowID)
+                }
+            }
+        } else if CGEventSource.buttonState(.hidSystemState, button: .left),
+                  !allowsModifierTapDuringDrag {
+            // A modifier tapped during a click on the desktop is being used,
+            // not tapped on its own. A click or drag on a window is different:
+            // the switch is allowed and abandons the snap sequence.
+            modifierTap.markUsed()
+        }
+    }
+
+    /// The Space transition and window move are asynchronous. Raise the
+    /// dragged window once the new Space is settling, then again after the
+    /// animation so it stays above the windows already there.
+    private func bringToFrontAfterSpaceSwitch(pid: pid_t, windowID: CGWindowID) {
+        for delay: TimeInterval in [0.08, 0.35] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.windows.bringToFront(pid: pid, windowID: windowID)
+            }
+        }
+    }
+
+    /// The drag modifier: the F18 state when Caps Lock is the modifier, the
+    /// recorded ⌘⌃⌥⇧ combination otherwise.
+    private func isModifierHeld(_ flags: CGEventFlags) -> Bool {
+        settings.isDragModifierHeld(in: flags, capsLockHeld: capsLockHeld)
+    }
+
     private func flagsChanged(flags: CGEventFlags) {
-        guard !settings.isDragModifierHeld(in: flags) else { return }
+        guard !isModifierHeld(flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
             dropPostponedResize()
@@ -1360,20 +1481,17 @@ final class DragProcessor {
             restoreFrames(startFrames)
             mode = .swallowing
             clearCandidate()
-            zoneMap.hide()
-        case .centerResize(_, let startFrame, _, _), .zoneEdgeResize(_, let startFrame):
+        case .centerResize(_, let startFrame, _, _):
             dropPostponedResize()
             unresponsive.removeAll()
             missedFrames.removeAll()
             if let target { restoreFrames([target.windowID: startFrame]) }
             mode = .swallowing
             clearCandidate()
-            zoneMap.hide()
         case .body:
             previewWithheld = false
             if dragActive {
                 clearCandidate()
-                zoneMap.hide()
             }
         case .idle, .passthrough, .swallowing:
             break
@@ -1409,7 +1527,7 @@ final class DragProcessor {
             Haptics.levelChange()
             resetDrag()
             return true
-        case .centerResize, .zoneEdgeResize:
+        case .centerResize:
             settleMissedFrames(clamping: target.map { [$0.windowID] } ?? [])
             Haptics.levelChange()
             resetDrag()
@@ -1428,7 +1546,7 @@ final class DragProcessor {
         // be an ordinary key (Command): a drag inside a window's content,
         // of a file or a selection, must not snap the window it started in.
         // A drag made in one jump only shows as a move now: look once more.
-        if previewWithheld, settings.isDragModifierHeld(in: flags), let target {
+        if previewWithheld, isModifierHeld(flags), let target {
             noteIfDragged(target)
             if windowDragged, candidate == nil {
                 candidate = Zones.candidate(at: location, draggedID: target.windowID,
@@ -1436,9 +1554,9 @@ final class DragProcessor {
                                             layout: layout, settings: settings)
             }
         }
-        let dragged = settings.isDragModifierHeld(in: flags) && windowDragged
+        let dragged = isModifierHeld(flags) && windowDragged
         guard let target,
-              settings.isDragModifierHeld(in: flags),
+              isModifierHeld(flags),
               let candidate,
               dragged,
               let ax = axElement(for: target)
@@ -1446,7 +1564,7 @@ final class DragProcessor {
             // A plain click is not worth a line: log only a press that
             // actually dragged or previewed a zone.
             if dragActive || previewWithheld {
-                snapLog("mouseUp no-commit (modifierHeld=\(settings.isDragModifierHeld(in: flags)) candidate=\(candidate != nil) dragged=\(dragged))")
+                snapLog("mouseUp no-commit (modifierHeld=\(isModifierHeld(flags)) candidate=\(candidate != nil) dragged=\(dragged))")
             }
             // The move may not have shown during the drag: a single jump, or
             // the modifier released just before the button.
@@ -1968,16 +2086,6 @@ final class DragProcessor {
         return frame
     }
 
-    /// Show the screen's zone map, including the computed void variants. The
-    /// dragged window itself is left out: it is not where the registry says.
-    private func showZoneMap(on screen: NSScreen, belowWindowID: CGWindowID) {
-        let visible = Geometry.toCG(screen.visibleFrame)
-        let extras = Zones.voidZones(screenID: Geometry.screenNumber(of: screen),
-                                     layout: layout, visible: visible,
-                                     excluding: belowWindowID, settings: settings)
-        zoneMap.show(on: screen, belowWindowID: belowWindowID, extraZones: extras)
-    }
-
     /// Frame for a centered window: a fixed fraction of the *screen* in both
     /// dimensions (so the window keeps the screen's proportions), placed at the
     /// center of the work area.
@@ -2027,7 +2135,6 @@ final class DragProcessor {
         candidate = nil
         mode = .idle
         hud.hide()
-        zoneMap.hide()
         refreshWindowMarks()
     }
 

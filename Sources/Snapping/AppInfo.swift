@@ -4,6 +4,6 @@ import Foundation
 /// available (falling back for direct-binary runs).
 enum AppInfo {
     static let version: String = {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.7"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.8"
     }()
 }
