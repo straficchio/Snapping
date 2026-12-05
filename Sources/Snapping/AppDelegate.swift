@@ -447,8 +447,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.target = self
         // macOS 27 supplies automatic icons (a gear for Settings…). They shift
         // the title and with it the hint, so keep the hint column uniform.
-        if #available(macOS 27.0, *) {
-            item.preferredImageVisibility = .hidden
+        // The property is new in macOS 27. KVC keeps the build working with
+        // older SDKs, where the symbol does not exist.
+        if #available(macOS 27.0, *),
+           item.responds(to: Selector(("setPreferredImageVisibility:"))) {
+            item.setValue(NSNumber(value: 2), forKey: "preferredImageVisibility")
         }
         if let hint {
             attributedShortcutItems.append((item, title, hint))
