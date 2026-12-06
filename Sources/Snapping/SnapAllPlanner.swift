@@ -36,15 +36,17 @@ enum SnapAllPlanner {
         }
 
         // A lone window on a screen may also take the whole screen, but only
-        // if it is already larger than the biggest grid zone (the 2/3 one),
-        // so "snap all" on a normal-sized window still tiles it.
+        // if it is already larger than the widest grid zone (2/3 normally,
+        // 3/4 on a large display), so "snap all" on a normal-sized window
+        // still tiles it.
         let perScreen = Dictionary(grouping: jobs, by: { $0.window.screenID })
         for index in jobs.indices {
             let job = jobs[index]
             guard perScreen[job.window.screenID]?.count == 1 else { continue }
-            let twoThirdsWidth = job.window.work.width * (2.0 / 3.0) - gap / 2
-            let twoThirdsArea = twoThirdsWidth * job.window.work.height
-            guard job.window.frame.width * job.window.frame.height > twoThirdsArea else { continue }
+            let widest = job.window.work.width
+                * Zones.widestWidthFraction(work: job.window.work) - gap / 2
+            let widestArea = widest * job.window.work.height
+            guard job.window.frame.width * job.window.frame.height > widestArea else { continue }
             jobs[index].zones.append(job.window.work)
             jobs[index].quality = jobs[index].zones.map { overlapQuality($0, job.window.frame) }.max() ?? jobs[index].quality
         }

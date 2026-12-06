@@ -105,6 +105,7 @@ final class Settings {
         static let restoreDisplayLayouts = "restoreDisplayLayouts"
         static let modifierCapsLock = "dragModifierCapsLock"
         static let spaceIndicatorStyle = "spaceIndicatorStyle"
+        static let spaceChooser = "spaceChooser"
     }
 
     init(defaults: UserDefaults = .standard) {
@@ -121,6 +122,7 @@ final class Settings {
             Key.restoreDisplayLayouts: true,
             Key.modifierCapsLock: false,
             Key.spaceIndicatorStyle: SpaceIndicatorStyle.icon.rawValue,
+            Key.spaceChooser: false,
         ])
     }
 
@@ -275,6 +277,13 @@ final class Settings {
     var nextSpaceShortcut: Shortcut? {
         get { readOptionalShortcut("nextSpace") }
         set { writeShortcut("nextSpace", newValue) }
+    }
+
+    /// Replace the direct next-Space cycle with a task-switcher style chooser
+    /// that needs a modifier plus a key. Off by default.
+    var spaceChooserEnabled: Bool {
+        get { defaults.bool(forKey: Key.spaceChooser) }
+        set { defaults.set(newValue, forKey: Key.spaceChooser) }
     }
 
     private func readShortcut(_ name: String, fallback: Shortcut) -> Shortcut? {

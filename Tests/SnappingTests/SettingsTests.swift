@@ -237,6 +237,14 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(settings.nextSpaceShortcut)
     }
 
+    func testSpaceChooserDefaultsOffAndRoundTrips() {
+        XCTAssertFalse(settings.spaceChooserEnabled)
+        settings.spaceChooserEnabled = true
+        XCTAssertTrue(settings.spaceChooserEnabled)
+        settings.spaceChooserEnabled = false
+        XCTAssertFalse(settings.spaceChooserEnabled)
+    }
+
     func testWindowActionShortcutsCanBeCleared() {
         settings.snapAllShortcut = nil
         XCTAssertNil(settings.snapAllShortcut)

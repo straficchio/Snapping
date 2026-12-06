@@ -59,9 +59,11 @@ final class SpaceSwitcher {
     /// Move to the next desktop on the display under the pointer, wrapping and
     /// skipping full-screen/tile Spaces, including the one that is current.
     @discardableResult
-    func cycle(movingWindow: CGWindowID? = nil) -> Bool {
-        guard let display = displayUnderMouse() else {
-            snapLog("space cycle: no managed display under the mouse")
+    func cycle(movingWindow: CGWindowID? = nil,
+               onDisplay displayUUID: String? = nil) -> Bool {
+        let display = displayUUID.flatMap(display(withUUID:)) ?? displayUnderMouse()
+        guard let display else {
+            snapLog("space cycle: no managed display to switch")
             return false
         }
         guard let next = Self.nextDesktopSlot(after: display.currentIndex,
@@ -69,10 +71,26 @@ final class SpaceSwitcher {
             snapLog("space cycle: no desktop to switch to")
             return false
         }
-        let destination = display.slots[next].id
+        return switchSpace(display, to: display.slots[next].id,
+                           movingWindow: movingWindow)
+    }
+
+    /// Switch a display directly to a known normal desktop. Used by the Space
+    /// chooser when the mouse selects or clicks a card.
+    @discardableResult
+    func switchTo(_ destination: UInt64, onDisplay displayUUID: String,
+                  movingWindow: CGWindowID? = nil) -> Bool {
+        guard let display = display(withUUID: displayUUID) else { return false }
+        return switchSpace(display, to: destination, movingWindow: movingWindow)
+    }
+
+    private func switchSpace(_ display: (uuid: String, slots: [SpaceSlot],
+                                         current: UInt64?, currentIndex: Int?),
+                             to destination: UInt64,
+                             movingWindow: CGWindowID?) -> Bool {
         guard bridged else {
             let result = setCurrentSpace?(connection, display.uuid as CFString, destination) ?? -1
-            snapLog("space cycle: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
+            snapLog("space switch: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
                     + "(direct \(result))")
             return result == 0
         }
@@ -107,7 +125,7 @@ final class SpaceSwitcher {
         let hidden = withSpaceList(others) {
             SkyLightBridgeHideSpaces($0, $1)
         }
-        snapLog("space cycle: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
+        snapLog("space switch: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
                 + "(show \(shown), current \(madeCurrent), move \(moved), hide \(hidden))")
         return shown && madeCurrent && hidden
     }
@@ -144,6 +162,12 @@ final class SpaceSwitcher {
         guard let ref = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue(),
               let uuid = CFUUIDCreateString(nil, ref) as String?
         else { return nil }
+        return display(withUUID: uuid)
+    }
+
+    /// The Spaces of a managed display, in CGS order.
+    private func display(withUUID uuid: String)
+        -> (uuid: String, slots: [SpaceSlot], current: UInt64?, currentIndex: Int?)? {
         guard let displays = copyManagedDisplays(connection)?.takeRetainedValue()
                 as? [[String: Any]],
               let display = displays.first(where: {

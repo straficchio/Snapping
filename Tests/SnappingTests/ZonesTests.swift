@@ -44,10 +44,41 @@ final class GridZonesTests: XCTestCase {
         XCTAssertEqual(zones[9].minX - zones[6].maxX, 10, accuracy: 0.001)
         XCTAssertEqual(zones[2].minY - zones[1].maxY, 10, accuracy: 0.001)
     }
+
+    func testDenseWorkAreaAddsQuarterAndThirdTargets() {
+        let work = CGRect(x: 0, y: 0, width: 2400, height: 1400)
+        let zones = Zones.gridZones(work: work, gap: 10)
+        XCTAssertEqual(zones.count, 50)
+        let heights = Zones.heightKinds(work: work).count
+        func zone(_ width: Int, _ side: Int, _ height: Int) -> CGRect {
+            zones[(width * 2 + side) * heights + height]
+        }
+        assertRect(zone(3, 0, 0), CGRect(x: 0, y: 0, width: 595, height: 1400))          // left quarter, full
+        assertRect(zone(3, 1, 0), CGRect(x: 1805, y: 0, width: 595, height: 1400))       // right quarter, full
+        assertRect(zone(3, 0, 3), CGRect(x: 0, y: 0, width: 595, height: 461.666))       // left quarter, top third
+        assertRect(zone(3, 0, 4), CGRect(x: 0, y: 938.333, width: 595, height: 461.666)) // left quarter, bottom third
+        assertRect(zone(4, 0, 0), CGRect(x: 0, y: 0, width: 1795, height: 1400))         // left three quarters
+        assertRect(zone(4, 1, 0), CGRect(x: 605, y: 0, width: 1795, height: 1400))       // right three quarters
+        // Quarter + three quarters leave one gap at each seam.
+        XCTAssertEqual(zone(4, 1, 0).minX - zone(3, 0, 0).maxX, 10, accuracy: 0.001)
+        XCTAssertEqual(zone(3, 1, 0).minX - zone(4, 0, 0).maxX, 10, accuracy: 0.001)
+    }
+
+    func testDenseThresholdUsesTheWorkArea() {
+        XCTAssertTrue(Zones.usesDenseGrid(work: CGRect(x: 0, y: 0, width: 1600, height: 1000)))
+        XCTAssertFalse(Zones.usesDenseGrid(work: CGRect(x: 0, y: 0, width: 1599, height: 1000)))
+        XCTAssertFalse(Zones.usesDenseGrid(work: CGRect(x: 0, y: 0, width: 1600, height: 999)))
+        XCTAssertEqual(Zones.widthKinds(work: CGRect(x: 0, y: 0, width: 1599, height: 999)).count, 3)
+        XCTAssertEqual(Zones.heightKinds(work: CGRect(x: 0, y: 0, width: 1600, height: 1000)).count, 5)
+        XCTAssertEqual(Zones.widestWidthFraction(work: CGRect(x: 0, y: 0, width: 1600, height: 1000)),
+                       0.75, accuracy: 0.001)
+        XCTAssertEqual(Zones.widestWidthFraction(work: CGRect(x: 0, y: 0, width: 1200, height: 800)),
+                       2.0 / 3.0, accuracy: 0.001)
+    }
 }
 
-/// Selection against the real primary screen, with expectations derived from
-/// its visible frame so the tests hold at any resolution.
+/// Selection against a synthetic visible frame, so expectations do not depend
+/// on the machine's current display mode.
 final class ZoneCandidateTests: XCTestCase {
     private var store: TestDefaults!
     private var settings: Settings { store.settings }
@@ -57,7 +88,9 @@ final class ZoneCandidateTests: XCTestCase {
 
     private func candidate(_ fx: ScreenFixture, at p: CGPoint, dragged: CGWindowID = 1,
                            tiled: Bool = false, layout: SnapLayout = SnapLayout()) -> SnapCandidate? {
-        Zones.candidate(at: p, draggedID: dragged, draggedTiled: tiled, layout: layout, settings: settings)
+        Zones.candidate(at: p, visible: fx.visible, screenID: fx.screenID,
+                        draggedID: dragged, draggedTiled: tiled, layout: layout,
+                        settings: settings)
     }
 
     func testTopBandFillsTheScreen() throws {
@@ -107,11 +140,73 @@ final class ZoneCandidateTests: XCTestCase {
         }
     }
 
+    func testDenseHorizontalBandsPickQuartersAndThirds() throws {
+        let fx = try ScreenFixture(settings: settings,
+                                   visible: CGRect(x: 0, y: 0, width: 2400, height: 1400))
+        typealias K = SnapCandidate.Kind
+        let cases: [(CGFloat, K.Side, K.Width, Int, Int)] = [
+            (0.06, .left, .quarter, 3, 0),
+            (0.18, .left, .third, 0, 0),
+            (0.30, .left, .half, 1, 0),
+            (0.40, .left, .twoThirds, 2, 0),
+            (0.47, .left, .threeQuarters, 4, 0),
+            (0.53, .right, .threeQuarters, 4, 1),
+            (0.60, .right, .twoThirds, 2, 1),
+            (0.70, .right, .half, 1, 1),
+            (0.82, .right, .third, 0, 1),
+            (0.94, .right, .quarter, 3, 1),
+        ]
+        for (x, side, width, wi, si) in cases {
+            let c = candidate(fx, at: fx.point(x, 0.5))
+            XCTAssertEqual(c?.kind, .grid(side: side, width: width, height: .full), "fx \(x)")
+            assertRect(c?.frame, fx.zone(width: wi, side: si, height: 0))
+        }
+    }
+
+    func testDenseVerticalBandsPickThirds() throws {
+        let fx = try ScreenFixture(settings: settings,
+                                   visible: CGRect(x: 0, y: 0, width: 2400, height: 1400))
+        typealias K = SnapCandidate.Kind
+        let cases: [(CGFloat, K.Height, Int)] = [
+            (0.10, .topThird, 3),
+            (0.26, .top, 1),
+            (0.50, .full, 0),
+            (0.74, .bottom, 2),
+            (0.90, .bottomThird, 4),
+        ]
+        for (y, height, hi) in cases {
+            let p = fx.point(0.18, y)
+            guard p.y >= fx.visible.minY + settings.topEdgeBand else { continue }
+            let c = candidate(fx, at: p)
+            XCTAssertEqual(c?.kind, .grid(side: .left, width: .third, height: height), "fy \(y)")
+            assertRect(c?.frame, fx.zone(width: 0, side: 0, height: hi))
+        }
+    }
+
+    func testCentreThirdFullHeightBesideTwoHalfTiles() throws {
+        let fx = try ScreenFixture(settings: settings)
+        let topLeft = fx.zone(width: 0, side: 0, height: 1)
+        let bottomRight = fx.zone(width: 0, side: 1, height: 2)
+        let layout = SnapLayout()
+        layout.register(fx.tile(100, topLeft))
+        layout.register(fx.tile(101, bottomRight))
+
+        let c = candidate(fx, at: fx.point(0.5, 0.5), layout: layout)
+        XCTAssertEqual(c?.kind, .void(.full))
+        let centre = CGRect(x: fx.work.minX + fx.work.width / 3 + fx.gap / 2,
+                            y: fx.work.minY,
+                            width: fx.work.width / 3 - fx.gap,
+                            height: fx.work.height)
+        assertRect(c?.frame, centre)
+    }
+
     func testZoneOnlyIgnoresTiles() throws {
         let fx = try ScreenFixture(settings: settings)
-        let c = Zones.zoneOnly(at: fx.point(0.30, 0.5), settings: settings)
+        let c = Zones.zoneOnly(at: fx.point(0.30, 0.5), visible: fx.visible,
+                               settings: settings)
         XCTAssertEqual(c?.kind, .grid(side: .left, width: .half, height: .full))
-        let fill = Zones.zoneOnly(at: CGPoint(x: fx.visible.midX, y: fx.visible.minY + 1), settings: settings)
+        let fill = Zones.zoneOnly(at: CGPoint(x: fx.visible.midX, y: fx.visible.minY + 1),
+                                  visible: fx.visible, settings: settings)
         XCTAssertEqual(fill?.kind, .fillScreen)
     }
 

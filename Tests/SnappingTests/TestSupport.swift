@@ -31,24 +31,28 @@ final class TestDefaults {
     }
 }
 
-/// The primary screen and the geometry the zone code derives from it.
+/// A synthetic screen and the geometry the zone code derives from it. The
+/// zone logic is pure, so tests use a fixed size instead of whatever display
+/// mode the machine happens to be in. Pass a larger frame to exercise the
+/// dense grid.
 struct ScreenFixture {
-    let screen: NSScreen
     let screenID: CGDirectDisplayID
     let visible: CGRect
     let gap: CGFloat
     let work: CGRect
     let zones: [CGRect]
+    let heightCount: Int
 
-    init(settings: Settings) throws {
-        guard let screen = NSScreen.screens.first else { throw XCTSkip("no screen attached") }
-        self.screen = screen
-        screenID = Geometry.screenNumber(of: screen)
-        visible = Geometry.toCG(screen.visibleFrame)
+    init(settings: Settings,
+         visible: CGRect = CGRect(x: 0, y: 0, width: 1440, height: 900),
+         screenID: CGDirectDisplayID = 1) throws {
+        self.screenID = screenID
+        self.visible = visible
         gap = settings.gap
         work = visible.insetBy(dx: gap, dy: gap)
-        guard work.width > 600, work.height > 400 else { throw XCTSkip("screen too small") }
+        guard work.width > 600, work.height > 400 else { throw XCTSkip("fixture too small") }
         zones = Zones.gridZones(work: work, gap: gap)
+        heightCount = Zones.heightKinds(work: work).count
     }
 
     /// Point at a fraction of the work area.
@@ -56,10 +60,12 @@ struct ScreenFixture {
         CGPoint(x: work.minX + fx * work.width, y: work.minY + fy * work.height)
     }
 
-    /// Index into `Zones.gridZones`: width 0...2 (third, half, two thirds),
-    /// side 0...1 (left, right), height 0...2 (full, top, bottom).
+    /// Index into `Zones.gridZones`: width 0...2 (third, half, two thirds)
+    /// and height 0...2 (full, top, bottom) are the standard grid; a dense
+    /// fixture adds width 3...4 (quarter, three quarters) and height 3...4
+    /// (top third, bottom third).
     func zone(width: Int, side: Int, height: Int) -> CGRect {
-        zones[width * 6 + side * 3 + height]
+        zones[(width * 2 + side) * heightCount + height]
     }
 
     func tile(_ id: CGWindowID, _ frame: CGRect, placement: Placement = .tiled) -> SnapEntry {

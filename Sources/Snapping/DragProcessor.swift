@@ -136,6 +136,14 @@ final class DragProcessor {
     var modifierOnlySpaceHandler: ((CGWindowID?) -> Void)?
     private var modifierOnlySpace: Shortcut?
     private var modifierTap = ModifierTapDetector()
+    /// Task-switcher Space chooser. Its shortcut must be modifier + key.
+    var spaceChooserKeyDown: ((Bool, CGWindowID?, pid_t?) -> Bool)?
+    var spaceChooserKeyUp: (() -> Bool)?
+    var spaceChooserEnd: (() -> Void)?
+    var spaceChooserDragEnd: (() -> Void)?
+    var spaceChooserIsOpen: (() -> Bool)?
+    private var spaceChooserEnabled = false
+    private var spaceChooserShortcut: Shortcut?
     /// The window under the current mouse press, kept across Space switches so
     /// later taps can move it again.
     private var spaceSwitchDragWindow: CGWindowID?
@@ -168,6 +176,7 @@ final class DragProcessor {
         modifierTap.reset()
         spaceSwitchDragWindow = nil
         spaceSwitchDragPID = nil
+        spaceChooserEnd?()
         markTimer?.invalidate()
         markTimer = nil
         tilingMarks.hide()
@@ -186,6 +195,13 @@ final class DragProcessor {
     func nextSpaceShortcutChanged() {
         modifierOnlySpace = settings.nextSpaceShortcut
         modifierTap.reset()
+    }
+
+    /// Cache the chooser setting and its modifier+key shortcut.
+    func spaceChooserSettingsChanged() {
+        spaceChooserEnabled = settings.spaceChooserEnabled
+        spaceChooserShortcut = spaceChooserEnabled ? settings.nextSpaceShortcut : nil
+        if !spaceChooserEnabled { spaceChooserEnd?() }
     }
 
     /// Master switch from the menu: enable or fully disable snapping.
@@ -967,8 +983,36 @@ final class DragProcessor {
                 if capsLockHeld != isDown {
                     capsLockHeld = isDown
                     snapLog("caps lock modifier \(isDown ? "down" : "up")")
+                    if !isDown, spaceChooserIsOpen?() == true,
+                       spaceChooserShortcut?.capsLock == true {
+                        spaceChooserEnd?()
+                    }
                     feedModifierTap(flags: flags, capsLock: isDown)
                     if !isDown { flagsChanged(flags: flags) }
+                }
+                return true
+            }
+            // The chooser's modifier+key shortcut takes precedence over the
+            // ordinary shortcut handlers.
+            if spaceChooserEnabled, !isRecordingModifier,
+               let shortcut = spaceChooserShortcut,
+               !shortcut.modifierOnly,
+               shortcut.keyCode == keyCode,
+               chooserModifiers(shortcut, match: flags) {
+                if type == .keyDown {
+                    let isRepeat = event.getIntegerValueField(
+                        .keyboardEventAutorepeat) != 0
+                    let windowID = spaceSwitchDragWindow
+                    let pid = spaceSwitchDragPID
+                    if windowID != nil { abandonPress() }
+                    return spaceChooserKeyDown?(isRepeat, windowID, pid) ?? true
+                }
+                _ = spaceChooserKeyUp?()
+                return true
+            }
+            if spaceChooserIsOpen?() == true {
+                if keyCode == kVK_Escape {
+                    spaceChooserEnd?()
                 }
                 return true
             }
@@ -1022,6 +1066,7 @@ final class DragProcessor {
             return mouseDragged(to: location, flags: flags)
         case .leftMouseUp:
             modifierTap.markUsed()
+            if spaceChooserIsOpen?() == true { spaceChooserDragEnd?() }
             let handled = mouseUp(at: location, flags: flags)
             spaceSwitchDragWindow = nil
             spaceSwitchDragPID = nil
@@ -1418,6 +1463,13 @@ final class DragProcessor {
         !isRecordingModifier && modifierOnlySpace != nil
     }
 
+    private func chooserModifiers(_ shortcut: Shortcut, match flags: CGEventFlags) -> Bool {
+        if shortcut.capsLock && !capsLockHeld { return false }
+        let modifiers = NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue))
+            .intersection(Shortcut.supportedModifiers)
+        return shortcut.modifierFlags == modifiers
+    }
+
     /// The mouse is down on a window. The modifier-only shortcut may fire
     /// here; it then abandons the snap sequence, switches, and moves that
     /// window to the new Space. A click on the desktop has no window and
@@ -1472,6 +1524,14 @@ final class DragProcessor {
     }
 
     private func flagsChanged(flags: CGEventFlags) {
+        if spaceChooserIsOpen?() == true,
+           let shortcut = spaceChooserShortcut, !shortcut.capsLock {
+            let held = NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue))
+                .intersection(Shortcut.supportedModifiers)
+            if !held.isSuperset(of: shortcut.modifierFlags) {
+                spaceChooserEnd?()
+            }
+        }
         guard !isModifierHeld(flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):

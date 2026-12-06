@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if switcher == nil { snapLog("Space cycling unavailable: private symbols missing") }
         return switcher
     }()
+    private lazy var spaceChooser = SpaceChooserController(spaceSwitcher: spaceSwitcher)
     private lazy var spaceOverview: SpaceOverview? = {
         let overview = SpaceOverview()
         if overview == nil { snapLog("menu Space indicator unavailable: private symbols missing") }
@@ -57,12 +58,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         processor.modifierOnlySpaceHandler = { [weak self] windowID in
             self?.switchSpace(movingWindow: windowID)
         }
+        processor.spaceChooserKeyDown = { [weak self] repeated, windowID, pid in
+            self?.spaceChooser.keyDown(repeat: repeated, movingWindow: windowID,
+                                       pid: pid) ?? false
+        }
+        processor.spaceChooserKeyUp = { [weak self] in
+            self?.spaceChooser.keyUp() ?? false
+        }
+        processor.spaceChooserEnd = { [weak self] in self?.spaceChooser.end() }
+        processor.spaceChooserDragEnd = { [weak self] in
+            self?.spaceChooser.bringMovingWindowForward()
+        }
+        processor.spaceChooserIsOpen = { [weak self] in self?.spaceChooser.isOpen ?? false }
         settingsWindow.marksChanged = { [weak self] in self?.processor.refreshWindowMarks() }
         settingsWindow.displayLayoutChanged = { [weak self] in
             self?.processor.displayLayoutSettingChanged()
         }
         settingsWindow.spaceIndicatorChanged = { [weak self] in
             self?.updateSpaceIndicator()
+        }
+        settingsWindow.spaceChooserChanged = { [weak self] in
+            guard let self else { return }
+            if !self.settings.spaceChooserEnabled { self.spaceChooser.end() }
+            self.processor.spaceChooserSettingsChanged()
+            self.registerHotKeys()
         }
         settingsWindow.recordingChanged = { [weak self] recording in
             guard let self else { return }
@@ -287,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         spaceIndicatorTimer?.invalidate()
+        spaceChooser.end()
         capsLockRemap.restore()
     }
 
@@ -294,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func registerHotKeys() {
         processor.nextSpaceShortcutChanged()
+        processor.spaceChooserSettingsChanged()
         guard recordingCount == 0 else { return }
         HotKeyCenter.shared.register(id: 1, shortcut: settings.snapAllShortcut) { [weak self] in
             self?.snapAllAction()
@@ -301,8 +322,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeyCenter.shared.register(id: 2, shortcut: settings.bringToCenterShortcut) { [weak self] in
             self?.bringToCenterAction()
         }
-        HotKeyCenter.shared.register(id: 3, shortcut: settings.nextSpaceShortcut) { [weak self] in
-            self?.nextSpaceAction()
+        if settings.spaceChooserEnabled {
+            // The chooser needs key-down, autorepeat and modifier release; the
+            // event tap owns the shortcut while it is enabled.
+            HotKeyCenter.shared.unregister(id: 3)
+        } else {
+            HotKeyCenter.shared.register(id: 3, shortcut: settings.nextSpaceShortcut) { [weak self] in
+                self?.nextSpaceAction()
+            }
         }
     }
 

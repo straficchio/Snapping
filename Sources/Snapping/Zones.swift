@@ -11,8 +11,21 @@ struct SnapCandidate: Equatable {
         case takeover(CGWindowID)  // free dropped on tiled: free it, take its region
 
         enum Side { case left, right, top, bottom }
-        enum Width { case third, half, twoThirds }
-        enum Height { case top, bottom, full }
+        enum Width {
+            case quarter, third, half, twoThirds, threeQuarters
+
+            /// Fraction of the work area's width.
+            var fraction: CGFloat {
+                switch self {
+                case .quarter: return 0.25
+                case .third: return 1.0 / 3.0
+                case .half: return 0.5
+                case .twoThirds: return 2.0 / 3.0
+                case .threeQuarters: return 0.75
+                }
+            }
+        }
+        enum Height { case top, bottom, full, topThird, bottomThird }
     }
 
     let kind: Kind
@@ -24,13 +37,18 @@ struct SnapCandidate: Equatable {
 /// Zone rules:
 ///
 /// - A fixed grid of 18 targets: widths {1/3, 1/2, 2/3} × {left, right} ×
-///   {top half, bottom half, full height}.
+///   {top half, bottom half, full height}. On a display whose work area is at
+///   least 1600×1000 points (the virtual resolution in points), it adds
+///   quarter / three-quarter widths and top / bottom third heights: 50 targets.
 /// - Menu bar / top 50 pt → fill screen.
 /// - Hovering an already-tiled window's region → split it (quarters etc.).
 /// - Void zone: where the fixed grid cannot be used because its zone would land
 ///   on an occupied tile, an ad-hoc zone fills the uncovered space exactly
 ///   (offered full height and split top/bottom). Grid options that do fit are
 ///   preserved, so thirds/quarters stay available inside a void.
+/// - Centre third: a free centre column, offered full height in the middle
+///   vertical band. This covers the space left between two half-height tiles
+///   at opposite sides, which the side-anchored grid cannot target.
 ///
 /// Gap model: the work area is inset by the full gap at screen edges; at every
 /// internal seam each window leaves half the gap, so two neighbors end up
@@ -40,14 +58,44 @@ struct SnapCandidate: Equatable {
 /// zone, no drag history): horizontal bands pick side+width, vertical bands
 /// pick height. A full-screen zone-map overlay shows all targets while dragging.
 enum Zones {
-    /// All 18 grid zones for a work area, in CG coordinates.
+    /// A work area at least this large gets the finer quarter / third bands.
+    /// Points are the virtual resolution, so this follows a HiDPI mode change.
+    static let denseMinimumWidth: CGFloat = 1600
+    static let denseMinimumHeight: CGFloat = 1000
+
+    static func usesDenseGrid(work: CGRect) -> Bool {
+        work.width >= denseMinimumWidth && work.height >= denseMinimumHeight
+    }
+
+    /// Width targets, narrowest first. The standard three stay first so
+    /// ``gridZones`` keeps its existing order on small displays.
+    static func widthKinds(work: CGRect) -> [SnapCandidate.Kind.Width] {
+        usesDenseGrid(work: work)
+            ? [.third, .half, .twoThirds, .quarter, .threeQuarters]
+            : [.third, .half, .twoThirds]
+    }
+
+    /// Height targets, in the order used by the grid arrays.
+    static func heightKinds(work: CGRect) -> [SnapCandidate.Kind.Height] {
+        usesDenseGrid(work: work)
+            ? [.full, .top, .bottom, .topThird, .bottomThird]
+            : [.full, .top, .bottom]
+    }
+
+    /// The widest grid zone fraction. Snap All uses it for the lone-window
+    /// rule: a window bigger than the widest zone may take the whole screen.
+    static func widestWidthFraction(work: CGRect) -> CGFloat {
+        widthKinds(work: work).map(\.fraction).max() ?? 1
+    }
+
+    /// All grid zones for a work area, in CG coordinates.
     static func gridZones(work: CGRect, gap g: CGFloat) -> [CGRect] {
         var zones: [CGRect] = []
-        let widths: [CGFloat] = [1.0 / 3.0, 1.0 / 2.0, 2.0 / 3.0]
-        for f in widths {
+        for width in widthKinds(work: work) {
             for right in [false, true] {
-                for height in [SnapCandidate.Kind.Height.full, .top, .bottom] {
-                    zones.append(gridFrame(work: work, gap: g, fraction: f, right: right, height: height))
+                for height in heightKinds(work: work) {
+                    zones.append(gridFrame(work: work, gap: g, fraction: width.fraction,
+                                           right: right, height: height))
                 }
             }
         }
@@ -61,10 +109,13 @@ enum Zones {
         let w = f * work.width - g / 2
         let x = right ? work.maxX - f * work.width + g / 2 : work.minX
         let hHalf = work.height / 2 - g / 2
+        let hThird = work.height / 3 - g / 2
         switch height {
-        case .full:   return CGRect(x: x, y: work.minY, width: w, height: work.height)
-        case .top:    return CGRect(x: x, y: work.minY, width: w, height: hHalf)
-        case .bottom: return CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf)
+        case .full:        return CGRect(x: x, y: work.minY, width: w, height: work.height)
+        case .top:         return CGRect(x: x, y: work.minY, width: w, height: hHalf)
+        case .bottom:      return CGRect(x: x, y: work.maxY - hHalf, width: w, height: hHalf)
+        case .topThird:    return CGRect(x: x, y: work.minY, width: w, height: hThird)
+        case .bottomThird: return CGRect(x: x, y: work.maxY - hThird, width: w, height: hThird)
         }
     }
 
@@ -76,8 +127,23 @@ enum Zones {
         settings: Settings
     ) -> SnapCandidate? {
         guard let screen = Geometry.screen(containing: mouse) else { return nil }
-        let screenID = Geometry.screenNumber(of: screen)
-        let visible = Geometry.toCG(screen.visibleFrame)
+        return candidate(at: mouse, visible: Geometry.toCG(screen.visibleFrame),
+                         screenID: Geometry.screenNumber(of: screen),
+                         draggedID: draggedID, draggedTiled: draggedTiled,
+                         layout: layout, settings: settings)
+    }
+
+    /// The pure form for a known visible area. The screen's ID selects the
+    /// layout entries; tests use it without depending on the current display.
+    static func candidate(
+        at mouse: CGPoint,
+        visible: CGRect,
+        screenID: CGDirectDisplayID,
+        draggedID: CGWindowID,
+        draggedTiled: Bool,
+        layout: SnapLayout,
+        settings: Settings
+    ) -> SnapCandidate? {
         let g = settings.gap
 
         // 1. Menu bar / top edge → fill screen.
@@ -141,11 +207,45 @@ enum Zones {
             return gridCand
         }
 
-        // 2c. Ad-hoc void zone: exactly fills the uncovered space beside a
+        // 2c. A free centre third has no fixed grid target (the grid is
+        //     anchored to the left/right edges), so offer the full-height
+        //     column explicitly before handing the middle band to the voids.
+        if let centre = centreThirdCandidate(at: mouse, screenID: screenID,
+                                             layout: layout, visible: visible,
+                                             excluding: draggedID,
+                                             settings: settings) {
+            return centre
+        }
+
+        // 2d. Ad-hoc void zone: exactly fills the uncovered space beside a
         //     tiled window when the fixed grid cannot be used there.
         return voidCandidate(at: mouse, screenID: screenID, layout: layout,
                              visible: visible, excluding: draggedID,
                              settings: settings)
+    }
+
+    /// The centre third column, full height, when it is completely free and
+    /// the cursor is in the middle vertical band. Two half-height tiles at
+    /// opposite sides can leave exactly this space, and the side-anchored
+    /// grid has no target for it.
+    private static func centreThirdCandidate(at mouse: CGPoint,
+                                             screenID: CGDirectDisplayID,
+                                             layout: SnapLayout, visible: CGRect,
+                                             excluding draggedID: CGWindowID?,
+                                             settings: Settings) -> SnapCandidate? {
+        let g = settings.gap
+        let work = visible.insetBy(dx: g, dy: g)
+        guard work.width > 0, work.height > 0 else { return nil }
+        let centre = centerThird(work: work, gap: g)
+        guard centre.contains(mouse) else { return nil }
+        let fy = (mouse.y - work.minY) / work.height
+        guard fy >= 0.35, fy <= 0.65 else { return nil }
+        let probe = centre.insetBy(dx: 1, dy: 1)
+        guard !layout.entries(on: screenID).contains(where: {
+            $0.windowID != draggedID && $0.frame.intersects(probe)
+        }) else { return nil }
+        return SnapCandidate(kind: .void(.full), frame: centre,
+                             neighborID: nil, neighborFrame: nil)
     }
 
     private static func overlapsTiled(_ frame: CGRect, screenID: CGDirectDisplayID,
@@ -161,7 +261,12 @@ enum Zones {
     /// edge-resizing a free window, where the zone only guides the edge.
     static func zoneOnly(at mouse: CGPoint, settings: Settings) -> SnapCandidate? {
         guard let screen = Geometry.screen(containing: mouse) else { return nil }
-        let visible = Geometry.toCG(screen.visibleFrame)
+        return zoneOnly(at: mouse, visible: Geometry.toCG(screen.visibleFrame),
+                        settings: settings)
+    }
+
+    static func zoneOnly(at mouse: CGPoint, visible: CGRect,
+                         settings: Settings) -> SnapCandidate? {
         if let fill = fillCandidate(at: mouse, visible: visible, settings: settings) {
             return fill
         }
@@ -254,6 +359,7 @@ enum Zones {
                                   gap g: CGFloat) -> CGRect {
         var frame = full
         let h = max(full.height / 2 - g / 2, 1)
+        let third = max(full.height / 3 - g / 2, 1)
         switch height {
         case .full:
             break
@@ -262,6 +368,11 @@ enum Zones {
         case .bottom:
             frame.origin.y = full.maxY - h
             frame.size.height = h
+        case .topThird:
+            frame.size.height = third
+        case .bottomThird:
+            frame.origin.y = full.maxY - third
+            frame.size.height = third
         }
         return frame
     }
@@ -347,12 +458,30 @@ enum Zones {
         let fy = (mouse.y - work.minY) / work.height
 
         let d = min(fx, 1 - fx)
-        let width: SnapCandidate.Kind.Width = d < 0.24 ? .third : d < 0.36 ? .half : .twoThirds
+        let dense = usesDenseGrid(work: work)
+        let width: SnapCandidate.Kind.Width
+        let height: SnapCandidate.Kind.Height
+        if dense {
+            // Outer 12% → quarter, then third, half, two thirds, three quarters.
+            width = d < 0.12 ? .quarter
+                : d < 0.24 ? .third
+                : d < 0.36 ? .half
+                : d < 0.44 ? .twoThirds
+                : .threeQuarters
+            // Top/bottom 20% → third, top/bottom 35% → half, middle → full.
+            height = fy < 0.20 ? .topThird
+                : fy < 0.35 ? .top
+                : fy > 0.80 ? .bottomThird
+                : fy > 0.65 ? .bottom
+                : .full
+        } else {
+            width = d < 0.24 ? .third : d < 0.36 ? .half : .twoThirds
+            height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
+        }
         let side: SnapCandidate.Kind.Side = fx < 0.5 ? .left : .right
-        let height: SnapCandidate.Kind.Height = fy < 0.35 ? .top : fy > 0.65 ? .bottom : .full
 
-        let f: CGFloat = width == .third ? 1 / 3 : width == .half ? 1 / 2 : 2 / 3
-        let frame = gridFrame(work: work, gap: g, fraction: f, right: side == .right, height: height)
+        let frame = gridFrame(work: work, gap: g, fraction: width.fraction,
+                              right: side == .right, height: height)
         return SnapCandidate(kind: .grid(side: side, width: width, height: height),
                              frame: frame, neighborID: nil, neighborFrame: nil)
     }

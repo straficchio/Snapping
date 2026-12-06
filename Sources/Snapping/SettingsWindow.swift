@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import CoreGraphics
 import ServiceManagement
 
 /// Settings window, centered on screen each time it opens.
@@ -18,17 +19,31 @@ final class SettingsWindow {
     var displayLayoutChanged: (() -> Void)?
     /// Called when the menu-bar drawing style changes.
     var spaceIndicatorChanged: (() -> Void)?
+    /// Called when the Space chooser setting changes.
+    var spaceChooserChanged: (() -> Void)?
     /// Shortcut recorders, to clear a shortcut that another row takes over.
     private weak var snapAllRecorder: ShortcutRecorder?
     private weak var bringRecorder: ShortcutRecorder?
     private weak var nextSpaceRecorder: ShortcutRecorder?
+    private weak var spaceChooserButton: NSButton?
 
     func show() {
         if window == nil { window = makeWindow() }
         guard let window else { return }
+        syncSpaceChooserControls()
         NSApp.activate(ignoringOtherApps: true)
         center(window)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private func syncSpaceChooserControls() {
+        spaceChooserButton?.state = settings.spaceChooserEnabled ? .on : .off
+        nextSpaceRecorder?.allowsModifierOnly = !settings.spaceChooserEnabled
+        if settings.spaceChooserEnabled,
+           settings.nextSpaceShortcut?.modifierOnly == true {
+            settings.nextSpaceShortcut = nil
+            nextSpaceRecorder?.shortcut = nil
+        }
     }
 
     /// Renders the settings window (including its title bar) to a PNG.
@@ -115,7 +130,7 @@ final class SettingsWindow {
         snapAll.clearsOnOutsideClick = true
         bring.clearsOnOutsideClick = true
         nextSpace.clearsOnOutsideClick = true
-        nextSpace.allowsModifierOnly = true
+        nextSpace.allowsModifierOnly = !settings.spaceChooserEnabled
         self.snapAllRecorder = snapAll
         self.bringRecorder = bring
         self.nextSpaceRecorder = nextSpace
@@ -149,12 +164,26 @@ final class SettingsWindow {
             guard let self, let nextSpace else { return }
             self.settings.nextSpaceShortcut = shortcut
             self.clearShortcutConflicts(shortcut, except: nextSpace)
+            if shortcut == nil, self.settings.spaceChooserEnabled {
+                self.settings.spaceChooserEnabled = false
+                // Turning the chooser off brings back the modifier-only form.
+                self.syncSpaceChooserControls()
+                self.spaceChooserChanged?()
+            }
             self.shortcutsChanged?()
         }
         nextSpace.onRecordingChanged = { [weak self] recording in self?.recordingChanged?(recording) }
         addRow(grid, "Switch to next space shortcut",
                tooltip: "Cycles to the next space on the display under the mouse, wrapping at the end. Click and press the keys, or tap a modifier such as Caps Lock on its own; the switch happens when it is released, and a hold longer than 500 ms is ignored. Clicking outside clears it and turns the feature off.",
                control: nextSpace)
+
+        let chooser = NSButton(checkboxWithTitle: "", target: self,
+                               action: #selector(toggleSpaceChooser(_:)))
+        chooser.state = settings.spaceChooserEnabled ? .on : .off
+        self.spaceChooserButton = chooser
+        addRow(grid, "Use Space chooser",
+               tooltip: "Replace the direct next-Space cycle with a task-switcher style chooser. The shortcut must be a modifier plus a key, and the feature needs Screen Recording permission the first time it is enabled.",
+               control: chooser)
 
         // Restore
         let restore = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggleRestore(_:)))
@@ -339,6 +368,39 @@ final class SettingsWindow {
     @objc private func toggleDisplayLayouts(_ sender: NSButton) {
         settings.restoreDisplayLayouts = sender.state == .on
         displayLayoutChanged?()
+    }
+
+    @objc private func toggleSpaceChooser(_ sender: NSButton) {
+        if sender.state == .on {
+            // A modifier-only shortcut cannot drive the chooser. Clear it so
+            // the user can record a modifier + key; the chooser stays enabled
+            // with no shortcut until then.
+            if settings.nextSpaceShortcut?.modifierOnly == true {
+                settings.nextSpaceShortcut = nil
+                nextSpaceRecorder?.shortcut = nil
+            }
+            settings.spaceChooserEnabled = true
+            nextSpaceRecorder?.allowsModifierOnly = false
+            requestScreenRecording()
+        } else {
+            settings.spaceChooserEnabled = false
+            nextSpaceRecorder?.allowsModifierOnly = true
+        }
+        spaceChooserChanged?()
+    }
+
+    private func requestScreenRecording() {
+        guard !CGPreflightScreenCaptureAccess() else { return }
+        if CGRequestScreenCaptureAccess() { return }
+        let alert = NSAlert()
+        alert.messageText = "Screen Recording permission is needed"
+        alert.informativeText = "The Space chooser captures snapshots of your Spaces. Turn on Screen Recording for Snapping in System Settings, then use the chooser again."
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Not Now")
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(URL(
+                string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+        }
     }
 
     @objc private func pickSpaceIndicator(_ sender: NSPopUpButton) {

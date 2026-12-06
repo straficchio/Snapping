@@ -5,11 +5,11 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.8.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.9.
 
 ## Install
 
-1. Download `Snapping-v1.8.zip` from
+1. Download `Snapping-v1.9.zip` from
    [Releases](https://github.com/straficchio/Snapping/releases).
 2. Unzip it and move `Snapping.app` to `/Applications`.
 3. Open the app. On first launch it asks for Accessibility permission
@@ -32,16 +32,25 @@ Accessibility grant is tied to the signing identity and survives the update.
 - **Strict Modifier Matching** (off by default) requires exactly the recorded
   combination; otherwise any combination that contains it triggers.
 - **Snap targets**: the screen is divided into 18 landing zones — widths ⅓ / ½ /
-  ⅔ × left/right × top half/bottom half/full height. Drag near a screen edge or
-  into a corner and release on the highlighted preview.
+  ⅔ × left/right × top half/bottom half/full height. A display whose work area
+  is at least 1600×1000 points (the virtual resolution, so a HiDPI mode change
+  counts) adds ¼ / ¾ widths and top/bottom ⅓ heights, for 50 targets. Drag near
+  a screen edge or into a corner and release on the highlighted preview.
 - **Void zones**: beside a tiled window that does not span the full width or
   height, an extra target fills the uncovered space. It follows the window’s
   seam and extent, is split into top/bottom halves, and keeps grid targets that
   still fit beside the tile. Beside a ⅓ tile the wide remainder is narrowed to
   the centre ⅓ so the outer grid zone stays reachable.
+- A free centre third is offered full height when the cursor is in the middle
+  band, even though the side-anchored grid has no column for it. This is the
+  gap left between, for example, a top-left ⅓ × ½ tile and a bottom-right
+  ⅓ × ½ tile.
 - **Selection** is a pure function of the cursor position: distance from a side
   edge picks the width, the top/bottom 35% picks a half, the middle gives full
-  height. The same position always gives the same zone.
+  height. On a large display the outer 12% picks a quarter, 12–24% a third,
+  24–36% a half, 36–44% two thirds and the remaining centre band three
+  quarters; vertically the top/bottom 20% picks a third. The same position
+  always gives the same zone.
 - **Menu bar / top 50 pt** below the menu bar fills the screen (not native
   fullscreen).
 - **Gaps**: a full gap at screen edges and half a gap at shared internal edges,
@@ -148,7 +157,8 @@ the first.
 - Click the shortcut control and press the keys to set it, or tap a modifier
   (Caps Lock included) and release it without pressing another key. The
   modifier-only form switches on release, ignores a hold longer than 500 ms,
-  and is only available for this action.
+  and is only available for this action. It can be recorded while **Use Space
+  chooser** is off; turning the chooser on clears such a shortcut.
 - The modifier-only form also works while a window is held with the mouse
   button down. The switch carries that window to the destination Space, keeps
   it in front of the windows already there, and the drag continues, so it can
@@ -157,7 +167,10 @@ the first.
   shortcut the global hot key is off, but **Switch to Next Space** still works
   from the menu.
 - A key combination is registered as a global hot key; a modifier tap is
-  matched by the event tap. Neither needs Snapping to be frontmost.
+  matched by the event tap. With **Use Space chooser** on, the next-Space
+  shortcut is also handled by the event tap so it can see the key press,
+  autorepeat and modifier release. None of this needs Snapping to be
+  frontmost.
 - Snapping switches with SkyLight’s bridged window-management operations — the
   same three requests the Dock sends: show the destination Space, make it
   current, hide the other normal desktops. On macOS 27 the plain
@@ -170,6 +183,37 @@ the first.
   skipped; the cycle covers normal desktops only. If one of them is current,
   the next action leaves it and goes to the next normal desktop in Mission
   Control order.
+
+#### Space chooser (optional)
+
+**Use Space chooser** is off by default. When enabled, **Switch to next space**
+must be a modifier plus a normal key, with Caps Lock allowed as the modifier.
+Enabling the chooser with a modifier-only shortcut clears that shortcut to
+**None**; record a modifier and key to use the chooser.
+
+- The first key press switches to the next normal desktop immediately. The
+  floating, task-switcher style strip of Space snapshots appears after about
+  500 ms; if the modifier is released before then, the switch stays and the
+  chooser never shows, so a quick tap does not flicker. The selected desktop
+  is outlined.
+- Keep the modifier held and press the key again to advance through the
+  Spaces, wrapping at the end.
+- Moving the pointer over a card selects and switches to that Space. Clicking
+  a card dismisses the chooser and keeps it, even while the modifier is still
+  held.
+- If a window is being dragged with the mouse button held, opening the chooser
+  carries that window to each selected Space, keeps it in front of the windows
+  already there, and it can be dropped there.
+- Release the modifier to dismiss the chooser. The last selected Space stays
+  active.
+- The snapshots use `SLSHWCaptureSpace` in SkyLight and are taken without
+  changing the active Space. The menu-bar overlay is excluded from them.
+- The feature requires Screen Recording permission. macOS asks for it when
+  **Use Space chooser** is turned on; on macOS 27 the first direct capture also
+  shows a one-time “bypass the system private window picker” consent, where
+  **Allow** must be chosen. If access is denied the chooser still switches
+  Spaces but shows “No snapshot” placeholders.
+- Full-screen and Split View Spaces are not included.
 
 ### Menu and settings
 
@@ -196,6 +240,7 @@ Settings options, each with a tooltip:
 - adopt windows when in a zone within 2, 4, 8, 12 or 20 pt, or Never;
 - gap;
 - switch to next Space shortcut;
+- use Space chooser (optional; modifier plus key, Screen Recording);
 - the two window-action shortcuts (click, press keys; Esc cancels, Delete or
   clicking outside clears; Caps Lock can be recorded as their modifier);
 - debug logging.
