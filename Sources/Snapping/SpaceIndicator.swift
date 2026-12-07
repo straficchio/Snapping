@@ -96,6 +96,90 @@ final class SpaceOverview {
     }
 }
 
+/// Orders the menu-bar Space groups by the physical display arrangement.
+enum SpaceIndicatorOrder {
+    /// Put the display groups in the order they are read on the desk:
+    /// left-to-right for a horizontal row, top-to-bottom for a vertical
+    /// stack, and rows top-to-bottom with each row left-to-right otherwise.
+    static func arranged(_ groups: [MenuBarSpaceGroup],
+                         displays: [DisplayGeometry]) -> [MenuBarSpaceGroup] {
+        let frames = displays.map {
+            CGRect(origin: $0.identity.origin, size: $0.identity.pointSize)
+        }
+        let order = order(frames: frames)
+        var rank: [String: Int] = [:]
+        for (position, displayIndex) in order.enumerated() {
+            if let uuid = displays[displayIndex].identity.uuid {
+                rank[uuid] = position
+            }
+        }
+        return groups.enumerated().sorted { a, b in
+            let ra = a.element.displayUUID.flatMap { rank[$0] } ?? Int.max
+            let rb = b.element.displayUUID.flatMap { rank[$0] } ?? Int.max
+            if ra != rb { return ra < rb }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+
+    /// Indices of `frames` in reading order. CG coordinates, y downward.
+    static func order(frames: [CGRect]) -> [Int] {
+        let indices = Array(frames.indices)
+        guard indices.count > 1 else { return indices }
+        let tolerance: CGFloat = 1
+
+        let byX = indices.sorted {
+            if abs(frames[$0].minX - frames[$1].minX) > 0.5 {
+                return frames[$0].minX < frames[$1].minX
+            }
+            return frames[$0].minY < frames[$1].minY
+        }
+        // A horizontal row: consecutive displays are side by side and share
+        // vertical extent.
+        let horizontal = zip(byX, byX.dropFirst()).allSatisfy { a, b in
+            frames[a].maxX <= frames[b].minX + tolerance
+                && frames[a].minY < frames[b].maxY - tolerance
+                && frames[b].minY < frames[a].maxY - tolerance
+        }
+        if horizontal { return byX }
+
+        let byY = indices.sorted {
+            if abs(frames[$0].minY - frames[$1].minY) > 0.5 {
+                return frames[$0].minY < frames[$1].minY
+            }
+            return frames[$0].minX < frames[$1].minX
+        }
+        // A vertical stack: consecutive displays are above/below and share
+        // horizontal extent.
+        let vertical = zip(byY, byY.dropFirst()).allSatisfy { a, b in
+            frames[a].maxY <= frames[b].minY + tolerance
+                && frames[a].minX < frames[b].maxX - tolerance
+                && frames[b].minX < frames[a].maxX - tolerance
+        }
+        if vertical { return byY }
+
+        // Mixed: rows by top edge, then left to right.
+        let minHeight = frames.map(\.height).min() ?? 1
+        let rowTolerance = max(1, minHeight * 0.4)
+        var rows: [[Int]] = []
+        for index in byY {
+            if let last = rows.last,
+               abs(frames[index].minY - frames[last[0]].minY) <= rowTolerance {
+                rows[rows.count - 1].append(index)
+            } else {
+                rows.append([index])
+            }
+        }
+        return rows.flatMap { row in
+            row.sorted {
+                if abs(frames[$0].minX - frames[$1].minX) > 0.5 {
+                    return frames[$0].minX < frames[$1].minX
+                }
+                return frames[$0].minY < frames[$1].minY
+            }
+        }
+    }
+}
+
 /// Draws the Space squares as one status-item image.
 enum SpaceIndicatorImage {
     // 120% of the original 12 pt square. The image stays 18 pt tall so it

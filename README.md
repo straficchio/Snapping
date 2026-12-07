@@ -5,7 +5,7 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.9.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.10.
 
 ## Install
 
@@ -66,13 +66,25 @@ Accessibility grant is tied to the signing identity and survives the update.
   window. Dialogs, sheets, floating panels and native full-screen windows are
   never adopted.
 
-### Window interactions (modifier held)
+### Window interactions
+
+Zone previews, swap, takeover and centring need the drag modifier. Edge
+resizing of managed windows does not.
 
 - **Constrained resize**: drag a shared edge or corner between tiled windows.
   The grid line(s) move and every window touching them resizes live, respecting
-  minimum sizes. Releasing the modifier mid-drag reverts. An edge with no
-  neighbour highlights the empty zone beside it and expands into it on release;
-  a 10 pt magnet also snaps the edge to zone lines.
+  minimum sizes. Releasing the modifier mid-drag reverts the resize. Without
+  the modifier this only happens while **Constrain tile resize without
+  modifier** is on (the default); pressing the seam between two tiles then
+  starts the same resize, and every tile along the line follows.
+- **Void resize**: drag a tiled edge with no neighbour. With **Constrain tile
+  resize without modifier** on, this also works without the modifier, growing
+  or shrinking. As soon as the side moves, Snapping offers the closest zone
+  edge or neighbouring tile edge and snaps to it on release. It never offers a
+  frame that would overlap an existing tile, so the gaps and minimum sizes are
+  respected. A corner drag snaps both sides at once. With the setting off,
+  tiled edges keep the window's native resize.
+- **Edge magnet**: within 10 pt, a free edge snaps to zone lines.
 - **Edge snap**: modifier-double-click a shared edge to move it to the nearest
   stock division (⅓ / ½ / ⅔ across, ½ vertically), resizing both sides.
 - **Swap**: drag a tiled window onto another tiled window’s interior; they
@@ -84,10 +96,10 @@ Accessibility grant is tied to the signing identity and survives the update.
   the screen, centred and brought to the front. Double-click again to undo it
   exactly. Only one window is centred per display.
 - **Center resize**: drag an edge of a centred window; it resizes about its
-  fixed centre.
-- **Drag away**: dragging a snapped window without the modifier detaches it;
-  with **Restore Size When Dragging Away** enabled it returns to its pre-snap
-  frame under the cursor.
+  fixed centre, with or without the modifier.
+- **Drag away**: dragging a snapped window by its body without the modifier
+  detaches it; with **Restore Size When Dragging Away** enabled it returns to
+  its pre-snap frame under the cursor.
 
 ### Snap All and Bring to Center
 
@@ -193,14 +205,15 @@ Enabling the chooser with a modifier-only shortcut clears that shortcut to
 
 - The first key press switches to the next normal desktop immediately. The
   floating, task-switcher style strip of Space snapshots appears after about
-  500 ms; if the modifier is released before then, the switch stays and the
+  300 ms; if the modifier is released before then, the switch stays and the
   chooser never shows, so a quick tap does not flicker. The selected desktop
   is outlined.
 - Keep the modifier held and press the key again to advance through the
   Spaces, wrapping at the end.
-- Moving the pointer over a card selects and switches to that Space. Clicking
-  a card dismisses the chooser and keeps it, even while the modifier is still
-  held.
+- Moving the pointer over a card selects and switches to that Space. A pointer
+  that is already over the strip when it appears does nothing until it moves.
+  Clicking a card dismisses the chooser and keeps it, even while the modifier
+  is still held.
 - If a window is being dragged with the mouse button held, opening the chooser
   carries that window to each selected Space, keeps it in front of the windows
   already there, and it can be dropped there.
@@ -219,11 +232,13 @@ Enabling the chooser with a modifier-only shortcut clears that shortcut to
 
 The menu-bar item can show the plain icon (the default), only the current
 desktop of each display, or every desktop. In the desktop views each square
-carries its desktop number, grouped by display. With all desktops shown, the
-current one is filled black with a white number and the others are outlined;
-with only the active desktops, the current one is outlined too. The outline
-follows the menu-bar foreground color. Full-screen and Split View Spaces are
-not numbered desktops and are not shown.
+carries its desktop number, grouped by display. The groups follow the physical
+display arrangement: left-to-right for a horizontal row, top-to-bottom for a
+vertical stack, and otherwise rows top-to-bottom with each row left-to-right.
+With all desktops shown, the current one is filled black with a white number
+and the others are outlined; with only the active desktops, the current one is
+outlined too. The outline follows the menu-bar foreground color. Full-screen
+and Split View Spaces are not numbered desktops and are not shown.
 
 The menu contains **Snapping Active**, **Snap All Windows**, **Bring to
 Center**, **Switch to Next Space**, **Settings…** (⌘,), **Check macOS
@@ -234,6 +249,7 @@ Settings options, each with a tooltip:
 - launch at login;
 - Show Spaces in Menu bar: Icon, Only active or All spaces;
 - drag modifier and strict modifier matching;
+- constrain tile resize without modifier (on by default);
 - restore size when dragging away;
 - restore tiles when displays return;
 - mark managed windows: Off, Only tiles or Tiles and center;

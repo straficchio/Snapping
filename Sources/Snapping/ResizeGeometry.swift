@@ -254,30 +254,47 @@ enum ResizeGeometry {
         return nearest
     }
 
-    /// The empty rectangle a free `edge` of `frame` can expand into: the
-    /// largest void that starts one gap beyond the edge and spans the whole
-    /// edge, so the expanded window cannot end up over a tile beside it.
-    static func expansionTarget(edge: Edge, frame: CGRect, voids: [CGRect], gap g: CGFloat) -> CGRect? {
-        let tolerance: CGFloat = 2
-        return voids.filter { void in
-            let adjacent: Bool
-            let spans: Bool
-            switch edge {
-            case .bottom:
-                adjacent = abs(void.minY - (frame.maxY + g)) <= tolerance
-                spans = void.minX <= frame.minX + tolerance && void.maxX >= frame.maxX - tolerance
-            case .top:
-                adjacent = abs(void.maxY - (frame.minY - g)) <= tolerance
-                spans = void.minX <= frame.minX + tolerance && void.maxX >= frame.maxX - tolerance
-            case .left:
-                adjacent = abs(void.maxX - (frame.minX - g)) <= tolerance
-                spans = void.minY <= frame.minY + tolerance && void.maxY >= frame.maxY - tolerance
-            case .right:
-                adjacent = abs(void.minX - (frame.maxX + g)) <= tolerance
-                spans = void.minY <= frame.minY + tolerance && void.maxY >= frame.maxY - tolerance
+    /// The frame whose `edge` snaps to the candidate closest to `proposed`,
+    /// skipping candidates whose frame would overlap one of `others`.
+    /// The frame's other three edges stay fixed.
+    static func snapResizeFrame(edge: Edge, frame: CGRect, proposed: CGFloat,
+                                candidates: [CGFloat], others: [CGRect]) -> CGRect? {
+        snapResizeFrame(edges: [edge], frame: frame,
+                        proposed: [edge: proposed],
+                        candidates: [edge: candidates], others: others)
+    }
+
+    /// The same for a corner: both edges snap to their closest candidates at
+    /// once. Combinations are tried by total distance and the first one that
+    /// overlaps no other tile wins.
+    static func snapResizeFrame(edges: [Edge], frame: CGRect,
+                                proposed: [Edge: CGFloat],
+                                candidates: [Edge: [CGFloat]],
+                                others: [CGRect]) -> CGRect? {
+        let ordered: [[CGFloat]] = edges.map { edge in
+            let p = proposed[edge] ?? coordinate(frame, edge)
+            let list = candidates[edge] ?? []
+            return (list.isEmpty ? [p] : list).sorted {
+                abs($0 - p) < abs($1 - p)
             }
-            return adjacent && spans
-        }.max { $0.width * $0.height < $1.width * $1.height }
+        }
+        var best: (frame: CGRect, distance: CGFloat)?
+        func search(_ index: Int, _ current: CGRect, _ distance: CGFloat) {
+            if let best, distance >= best.distance { return }
+            if index == edges.count {
+                if !covers(current, anyOf: others) { best = (current, distance) }
+                return
+            }
+            let edge = edges[index]
+            let p = proposed[edge] ?? coordinate(frame, edge)
+            for candidate in ordered[index] {
+                search(index + 1,
+                       settingEdge(edge, of: current, to: candidate),
+                       distance + abs(candidate - p))
+            }
+        }
+        search(0, frame, 0)
+        return best?.frame
     }
 
     /// True once the pointer has travelled outward across `edge` by more than

@@ -123,6 +123,13 @@ final class SettingsWindow {
                tooltip: "Trigger snapping only when exactly these keys are held. Off: any combination that includes them triggers.",
                control: strictModifier)
 
+        let constrainTileResize = NSButton(checkboxWithTitle: "", target: self,
+                                           action: #selector(toggleConstrainTileResize(_:)))
+        constrainTileResize.state = settings.constrainTileResizeWithoutModifier ? .on : .off
+        addRow(grid, "Constrain tile resize without modifier",
+               tooltip: "Dragging a tiled window's edge without the drag modifier uses the same constrained resize as with it: shared grid lines move and a free edge snaps to the closest zone or tile edge. Off: tiled edges keep the window's native resize.",
+               control: constrainTileResize)
+
         // Shortcuts
         let snapAll = ShortcutRecorder()
         let bring = ShortcutRecorder()
@@ -362,6 +369,10 @@ final class SettingsWindow {
 
     @objc private func toggleStrictModifier(_ sender: NSButton) {
         settings.strictModifierMatching = sender.state == .on
+    }
+
+    @objc private func toggleConstrainTileResize(_ sender: NSButton) {
+        settings.constrainTileResizeWithoutModifier = sender.state == .on
     }
 
 

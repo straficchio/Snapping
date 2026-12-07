@@ -6,7 +6,7 @@ import CoreGraphics
 /// modifier dismisses the chooser and leaves the selected Space active.
 final class SpaceChooserController {
     /// The chooser stays out of the way while a quick tap only switches.
-    private static let appearanceDelay: TimeInterval = 0.5
+    private static let appearanceDelay: TimeInterval = 0.3
 
     private let spaceSwitcher: SpaceSwitcher?
     private let overview = SpaceOverview()
@@ -65,6 +65,7 @@ final class SpaceChooserController {
         panel = nil
         cards.removeAll()
         spaces = []
+        selectedIndex = nil
         displayUUID = nil
         displayScreen = nil
         movingWindowID = nil
@@ -128,13 +129,16 @@ final class SpaceChooserController {
 
     /// Move the chooser selection. Mouse selection also switches the live
     /// Space; the click only needs to dismiss the chooser.
-    private func select(index: Int, live: Bool) {
+    private func select(index: Int, live: Bool, force: Bool = false) {
         guard spaces.indices.contains(index) else { return }
         let changed = selectedIndex != index
         selectedIndex = index
         applySelection()
         selectionGeneration += 1
-        if live, changed, let spaceSwitcher, let displayUUID {
+        // A click must commit even when the cached selection already names
+        // this card, but a card that is genuinely current needs no switch.
+        if live, changed || force, !spaces[index].isCurrent,
+           let spaceSwitcher, let displayUUID {
             _ = spaceSwitcher.switchTo(spaces[index].id, onDisplay: displayUUID,
                                        movingWindow: movingWindowID)
             raiseMovingWindow()
@@ -143,7 +147,7 @@ final class SpaceChooserController {
     }
 
     private func commit(index: Int) {
-        select(index: index, live: true)
+        select(index: index, live: true, force: true)
         end()
     }
 
@@ -341,8 +345,7 @@ private final class SpaceChooserCardView: NSView {
         if let trackingArea { removeTrackingArea(trackingArea) }
         let area = NSTrackingArea(
             rect: bounds,
-            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways,
-                      .inVisibleRect],
+            options: [.mouseMoved, .activeAlways, .inVisibleRect],
             owner: self, userInfo: nil)
         addTrackingArea(area)
         trackingArea = area
@@ -350,7 +353,8 @@ private final class SpaceChooserCardView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseEntered(with event: NSEvent) { onHover?() }
+    // Only real movement selects a card. A strip that appears under a
+    // stationary pointer must not steal the selection from the live Space.
     override func mouseMoved(with event: NSEvent) { onHover?() }
     override func mouseUp(with event: NSEvent) { onClick?() }
 

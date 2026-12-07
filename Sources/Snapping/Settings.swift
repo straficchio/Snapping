@@ -94,6 +94,7 @@ final class Settings {
     private enum Key {
         static let modifier = "dragModifier"
         static let strictModifier = "strictModifierMatching"
+        static let constrainTileResize = "constrainTileResizeWithoutModifier"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
         static let enabled = "snappingEnabled"
@@ -113,6 +114,7 @@ final class Settings {
         defaults.register(defaults: [
             Key.modifier: Int(DragModifier.defaultValue.flags.rawValue),
             Key.strictModifier: false,
+            Key.constrainTileResize: true,
             Key.restore: true,
             Key.gap: 8.0,
             Key.enabled: true,
@@ -186,6 +188,15 @@ final class Settings {
     var restoreOnUnsnap: Bool {
         get { defaults.bool(forKey: Key.restore) }
         set { defaults.set(newValue, forKey: Key.restore) }
+    }
+
+    /// Treat a tiled edge drag without the drag modifier like the
+    /// modifier-held constrained resize. On by default; when off, a shared
+    /// edge keeps its native resize, while an edge facing a void still snaps
+    /// into the offered zone.
+    var constrainTileResizeWithoutModifier: Bool {
+        get { defaults.bool(forKey: Key.constrainTileResize) }
+        set { defaults.set(newValue, forKey: Key.constrainTileResize) }
     }
 
     /// Outer margin and inner gap between tiled windows, in points.

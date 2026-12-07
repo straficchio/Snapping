@@ -190,6 +190,7 @@ final class SettingsTests: XCTestCase {
     func testRegisteredDefaults() {
         XCTAssertEqual(settings.modifier, .defaultValue)
         XCTAssertFalse(settings.strictModifierMatching)
+        XCTAssertTrue(settings.constrainTileResizeWithoutModifier)
         XCTAssertTrue(settings.restoreOnUnsnap)
         XCTAssertEqual(settings.gap, 8)
         XCTAssertTrue(settings.snappingEnabled)
@@ -339,6 +340,14 @@ final class SettingsTests: XCTestCase {
     func testUnknownModifierFallsBackToTheDefault() {
         defaults.set("hyper", forKey: "dragModifier")
         XCTAssertEqual(settings.modifier, .defaultValue)
+    }
+
+    func testConstrainTileResizeWithoutModifierRoundTrip() {
+        XCTAssertTrue(settings.constrainTileResizeWithoutModifier)
+        settings.constrainTileResizeWithoutModifier = false
+        XCTAssertFalse(settings.constrainTileResizeWithoutModifier)
+        settings.constrainTileResizeWithoutModifier = true
+        XCTAssertTrue(settings.constrainTileResizeWithoutModifier)
     }
 
     func testStrictModifierMatchingRoundTrip() {

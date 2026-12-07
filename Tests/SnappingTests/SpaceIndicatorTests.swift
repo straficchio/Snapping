@@ -100,6 +100,70 @@ final class SpaceIndicatorTests: XCTestCase {
         XCTAssertNil(SpaceIndicatorImage.make(groups: groups, style: .icon))
     }
 
+    private func displayGeometry(
+        _ uuid: String, origin: CGPoint,
+        size: CGSize = CGSize(width: 1000, height: 800)
+    ) -> DisplayGeometry {
+        DisplayGeometry(
+            identity: DisplayIdentity(
+                name: uuid, pointSize: size, pixelSize: size,
+                vendor: 0, model: 0, serial: 0, unit: 0,
+                origin: origin, isMain: false, rotation: 0,
+                mirrored: false, uuid: uuid),
+            displayID: 1, visible: .zero)
+    }
+
+    private func group(_ uuid: String, number: Int) -> MenuBarSpaceGroup {
+        MenuBarSpaceGroup(displayUUID: uuid, spaces: [
+            MenuBarSpace(id: UInt64(number), number: number, isCurrent: false),
+        ])
+    }
+
+    func testHorizontalDisplaysReadLeftToRight() {
+        let frames = [
+            CGRect(x: 0, y: 0, width: 1000, height: 800),     // middle
+            CGRect(x: 1000, y: 0, width: 1000, height: 800),  // right
+            CGRect(x: -1000, y: 40, width: 1000, height: 800), // left, slightly lower
+        ]
+        XCTAssertEqual(SpaceIndicatorOrder.order(frames: frames), [2, 0, 1])
+    }
+
+    func testVerticalDisplaysReadTopToBottom() {
+        let frames = [
+            CGRect(x: 0, y: 1600, width: 1000, height: 800),
+            CGRect(x: 0, y: 0, width: 1000, height: 800),
+            CGRect(x: 40, y: 800, width: 1000, height: 800),
+        ]
+        XCTAssertEqual(SpaceIndicatorOrder.order(frames: frames), [1, 2, 0])
+    }
+
+    func testMixedDisplaysReadByRows() {
+        let frames = [
+            CGRect(x: 0, y: 800, width: 1000, height: 800),   // bottom
+            CGRect(x: 1000, y: 0, width: 1000, height: 800),  // top right
+            CGRect(x: 0, y: 0, width: 1000, height: 800),     // top left
+        ]
+        XCTAssertEqual(SpaceIndicatorOrder.order(frames: frames), [2, 1, 0])
+    }
+
+    func testDiagonalDisplaysReadTopToBottom() {
+        let frames = [
+            CGRect(x: 1000, y: 800, width: 1000, height: 800), // lower right
+            CGRect(x: 0, y: 0, width: 1000, height: 800),      // upper left
+        ]
+        XCTAssertEqual(SpaceIndicatorOrder.order(frames: frames), [1, 0])
+    }
+
+    func testGroupsFollowTheDisplayArrangement() {
+        let left = displayGeometry("left", origin: CGPoint(x: -1000, y: 0))
+        let right = displayGeometry("right", origin: CGPoint(x: 1000, y: 0))
+        let arranged = SpaceIndicatorOrder.arranged(
+            [group("right", number: 3), group("left", number: 1)],
+            displays: [right, left])
+        XCTAssertEqual(arranged.map(\.displayUUID), ["left", "right"])
+        XCTAssertEqual(arranged.flatMap(\.spaces).map(\.number), [1, 3])
+    }
+
     func testImageAddsADisplayGapBetweenGroups() {
         let one = [MenuBarSpaceGroup(displayUUID: "A", spaces: [
             MenuBarSpace(id: 1, number: 1, isCurrent: true),

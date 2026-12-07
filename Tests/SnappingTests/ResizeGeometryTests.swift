@@ -109,34 +109,50 @@ final class ExpansionTests: XCTestCase {
     override func setUp() { store = TestDefaults() }
     override func tearDown() { store = nil }
 
-    func testAFreeEdgeExpandsIntoTheVoidBesideIt() throws {
-        let fx = try ScreenFixture(settings: store.settings)
-        let tile = fx.zone(width: 0, side: 0, height: 0)   // left third
-        let layout = SnapLayout()
-        layout.register(fx.tile(100, tile))
-        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: store.settings)
-        let beside = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
-                            width: fx.work.maxX - tile.maxX - fx.gap, height: fx.work.height)
-        assertRect(ResizeGeometry.expansionTarget(edge: .right, frame: tile, voids: voids, gap: fx.gap), beside)
-        XCTAssertNil(ResizeGeometry.expansionTarget(edge: .left, frame: tile, voids: voids, gap: fx.gap))
-        XCTAssertNil(ResizeGeometry.expansionTarget(edge: .bottom, frame: tile, voids: voids, gap: fx.gap))
+    func testSnapResizeFrameTakesTheClosestNonOverlappingEdge() {
+        let frame = CGRect(x: 0, y: 0, width: 500, height: 100)
+        let candidates: [CGFloat] = [500, 700, 900]
+        // Closest edge wins.
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edge: .right, frame: frame, proposed: 680,
+            candidates: candidates, others: []),
+                   CGRect(x: 0, y: 0, width: 700, height: 100))
+        // 700 would overlap a tile; the next closest is 500.
+        let other = CGRect(x: 690, y: 0, width: 100, height: 100)
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edge: .right, frame: frame, proposed: 680,
+            candidates: candidates, others: [other]),
+                   CGRect(x: 0, y: 0, width: 500, height: 100))
+        // Shrinking: the start edge is closest until the side passes the
+        // midpoint to the smaller edge.
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edge: .right, frame: frame, proposed: 380,
+            candidates: [300, 500, 700], others: []),
+                   CGRect(x: 0, y: 0, width: 300, height: 100))
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edge: .left, frame: frame, proposed: 150,
+            candidates: [0, 200, 400], others: []),
+                   CGRect(x: 200, y: 0, width: 300, height: 100))
     }
 
-    /// A larger void that only runs along part of the edge would put the
-    /// expanded window over the tile beside the rest of it.
-    func testOnlyAVoidSpanningTheWholeEdgeIsATarget() throws {
-        let fx = try ScreenFixture(settings: store.settings)
-        let tile = fx.zone(width: 0, side: 0, height: 0)    // left third, full height
-        let other = fx.zone(width: 0, side: 1, height: 1)   // right third, top half
-        let layout = SnapLayout()
-        layout.register(fx.tile(100, tile))
-        layout.register(fx.tile(101, other))
-        let voids = Zones.voids(screenID: fx.screenID, layout: layout, visible: fx.visible, settings: store.settings)
-        let column = CGRect(x: tile.maxX + fx.gap, y: fx.work.minY,
-                            width: other.minX - tile.maxX - 2 * fx.gap, height: fx.work.height)
-        let target = ResizeGeometry.expansionTarget(edge: .right, frame: tile, voids: voids, gap: fx.gap)
-        assertRect(target, column)
-        XCTAssertFalse(ResizeGeometry.covers(ResizeGeometry.settingEdge(.right, of: tile, to: column.maxX), anyOf: [other]))
+    func testSnapResizeFrameHandlesBothEdgesOfACorner() {
+        let frame = CGRect(x: 0, y: 0, width: 500, height: 300)
+        let candidates: [Edge: [CGFloat]] = [
+            .right: [500, 700, 900],
+            .bottom: [300, 400],
+        ]
+        let proposed: [Edge: CGFloat] = [.right: 680, .bottom: 380]
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edges: [.right, .bottom], frame: frame, proposed: proposed,
+            candidates: candidates, others: []),
+                   CGRect(x: 0, y: 0, width: 700, height: 400))
+        // A tile in the corner forces the next best combination: the same
+        // width, the old height.
+        let other = CGRect(x: 690, y: 380, width: 50, height: 50)
+        assertRect(ResizeGeometry.snapResizeFrame(
+            edges: [.right, .bottom], frame: frame, proposed: proposed,
+            candidates: candidates, others: [other]),
+                   CGRect(x: 0, y: 0, width: 700, height: 300))
     }
 
     func testOutwardMovementOnly() {

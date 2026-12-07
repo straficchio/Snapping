@@ -266,7 +266,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateSpaceIndicator() {
         guard let button = statusItem.button else { return }
         let style = settings.spaceIndicatorStyle
-        let groups = spaceOverview?.groups() ?? []
+        let groups = SpaceIndicatorOrder.arranged(
+            spaceOverview?.groups() ?? [],
+            displays: DisplaySet.current().displays)
         let isDark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if groups == lastSpaceGroups, isDark == lastSpaceIsDark, style == lastSpaceStyle {
             return

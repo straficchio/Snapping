@@ -25,7 +25,7 @@ final class DragProcessor {
         case constrainedResize(edges: [Edge], startFrames: [CGWindowID: CGRect],
                                neighborsByEdge: [Edge: [CGWindowID]],
                                alliesByEdge: [Edge: [CGWindowID]],
-                               emptyTargets: [Edge: CGRect],
+                               resizeEdges: [Edge: [CGFloat]],
                                startMouse: CGPoint, work: CGRect)
         case centerResize(edges: [Edge], startFrame: CGRect, startMouse: CGPoint, work: CGRect)
         /// The press was swallowed and the interaction is over: keep
@@ -110,9 +110,13 @@ final class DragProcessor {
     /// the next one.
     private var unresponsive: Set<CGWindowID> = []
     private var missedFrames: [CGWindowID: CGRect] = [:]
-    /// The edge and empty zone highlighted by the last drag event of a
-    /// constrained resize; applied on release.
-    private var expansion: (edge: Edge, void: CGRect)?
+    /// The edge and best matching zone highlighted by the last drag event of
+    /// a constrained resize; applied on release.
+    private var expansion: (edges: [Edge], frame: CGRect)?
+    /// True when the current resize depends on the drag modifier. Releasing
+    /// the modifier cancels it; a managed edge resize started without the
+    /// modifier is not cancelled by later modifier changes.
+    private var resizeRequiresModifier = false
     /// Resize events are applied one at a time, see `postponeResize`.
     private var resizeQuietUntil: TimeInterval = 0
     private var postponedResize: (location: CGPoint, flags: CGEventFlags)?
@@ -1102,6 +1106,7 @@ final class DragProcessor {
         missedFrames.removeAll()
         dropPostponedResize()
         expansion = nil
+        resizeRequiresModifier = false
         candidate = nil
         mode = .idle
         // A press over no window prunes only with the modifier, where a seam
@@ -1147,10 +1152,23 @@ final class DragProcessor {
         }
         lastClick = (now, location, target?.windowID)
 
-        // Modifier pressed on (or near) a window edge → a resize mode.
-        if modifierHeld {
-            var edges = target.map { ResizeGeometry.edgeHits(in: $0.frame, at: location, band: settings.edgeBand) } ?? []
-            if edges.isEmpty, let (info, nearEdges) = nearestResizeTarget(at: location, in: snapshot) {
+        // A centred window's edge starts a resize even without the modifier.
+        // A tiled edge does too, but only while the constrained-resize setting
+        // is on. Free windows keep the native edge resize.
+        let directEdges = target.map {
+            ResizeGeometry.edgeHits(in: $0.frame, at: location, band: settings.edgeBand)
+        } ?? []
+        let targetEntry = target.flatMap { layout.entries[$0.windowID] }
+        let centredEdge = !modifierHeld && !directEdges.isEmpty
+            && targetEntry?.placement == .centered
+        let tiledEdge = !modifierHeld && settings.constrainTileResizeWithoutModifier
+            && !directEdges.isEmpty && targetEntry?.placement == .tiled
+        let seamConstrained = !modifierHeld && settings.constrainTileResizeWithoutModifier
+            && directEdges.isEmpty
+        if modifierHeld || centredEdge || tiledEdge || seamConstrained {
+            var edges = directEdges
+            if edges.isEmpty, modifierHeld || seamConstrained,
+               let (info, nearEdges) = nearestResizeTarget(at: location, in: snapshot) {
                 // The point fell in a gap seam between tiles or just outside a
                 // frame: adopt the nearest window edge instead.
                 target = info
@@ -1164,7 +1182,7 @@ final class DragProcessor {
 
                 // Modifier-double-click on a shared edge → snap the boundary to
                 // the closest stock zone division.
-                if let last = lastEdgeClick,
+                if modifierHeld, let last = lastEdgeClick,
                    now - last.time < NSEvent.doubleClickInterval,
                    last.windowID == target.windowID,
                    hypot(location.x - last.point.x, location.y - last.point.y) < 5,
@@ -1180,6 +1198,7 @@ final class DragProcessor {
 
                 if let entry = layout.entries[target.windowID] {
                     if entry.placement == .tiled {
+                        resizeRequiresModifier = modifierHeld
                         var neighborsByEdge: [Edge: [CGWindowID]] = [:]
                         var alliesByEdge: [Edge: [CGWindowID]] = [:]
                         var startFrames: [CGWindowID: CGRect] = [target.windowID: live]
@@ -1203,12 +1222,14 @@ final class DragProcessor {
                         mode = .constrainedResize(edges: edges, startFrames: startFrames,
                                                   neighborsByEdge: neighborsByEdge,
                                                   alliesByEdge: alliesByEdge,
-                                                  emptyTargets: emptyResizeTargets(edges: edges,
-                                                                                   neighborsByEdge: neighborsByEdge,
-                                                                                   frame: live),
+                                                  resizeEdges: resizeEdgesByEdge(
+                                                    edges: edges,
+                                                    neighborsByEdge: neighborsByEdge,
+                                                    frame: live),
                                                   startMouse: location, work: work)
                         snapLog("constrainedResize \(edges) neighbors=\(neighborsByEdge)")
                     } else {
+                        resizeRequiresModifier = modifierHeld
                         mode = .centerResize(edges: edges, startFrame: live, startMouse: location, work: work)
                         snapLog("centerResize \(edges)")
                     }
@@ -1297,7 +1318,7 @@ final class DragProcessor {
     private func applyDrag(to location: CGPoint, flags: CGEventFlags, target: WindowInfo) -> Bool {
         switch mode {
         case .constrainedResize(let edges, let startFrames, let neighborsByEdge, let alliesByEdge,
-                                let emptyTargets, let startMouse, let work):
+                                let resizeEdges, let startMouse, let work):
             var deltas: [Edge: CGFloat] = [:]
             for edge in edges {
                 // Whole points: an app rounds the position and the size of a
@@ -1325,24 +1346,31 @@ final class DragProcessor {
                                                       raw: (nearest - ResizeGeometry.coordinate(primary, edge)).rounded())
                 }
 
-                // Highlight the empty zone this edge will expand into on release,
-                // unless the edge is snapped to an interior magnet line.
-                // On a corner drag, pick the edge with the greatest outward travel.
+                // Highlight the closest edge(s) this resize can snap to on
+                // release: one side, or both sides of a corner at once.
                 expansion = nil
-                var bestTravel: CGFloat = 0
-                for edge in edges where !magnetSnapped.contains(edge) {
-                    guard let void = emptyTargets[edge],
-                          ResizeGeometry.isCursorOnEmptySide(edge, of: primary, at: location),
-                          ResizeGeometry.movedOutward(edge, from: startMouse, to: location,
-                                                      by: dragStartDistance) else { continue }
-                    let travel = abs(edge.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y)
-                    if travel > bestTravel {
-                        bestTravel = travel
-                        expansion = (edge, void)
+                let travelled = edges.map {
+                    abs($0.isHorizontal ? location.x - startMouse.x : location.y - startMouse.y)
+                }.max() ?? 0
+                let hasCandidates = edges.contains { edge in
+                    !(resizeEdges[edge]?.isEmpty ?? true)
+                }
+                if travelled > dragStartDistance, hasCandidates {
+                    var proposed: [Edge: CGFloat] = [:]
+                    for edge in edges {
+                        proposed[edge] = ResizeGeometry.coordinate(primary, edge)
+                            + (deltas[edge] ?? 0)
                     }
+                    let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
+                        .filter { $0.windowID != target.windowID }
+                        .map { missedFrames[$0.windowID] ?? $0.frame }
+                    expansion = ResizeGeometry.snapResizeFrame(
+                        edges: edges, frame: primary, proposed: proposed,
+                        candidates: resizeEdges, others: others
+                    ).map { (edges, $0) }
                 }
                 if let expansion {
-                    hud.show(frame: expansion.void, belowWindowID: target.windowID, animated: true)
+                    hud.show(frame: expansion.frame, belowWindowID: target.windowID, animated: true)
                 } else {
                     hud.hide()
                 }
@@ -1532,6 +1560,7 @@ final class DragProcessor {
                 spaceChooserEnd?()
             }
         }
+        if !resizeRequiresModifier, isResizing { return }
         guard !isModifierHeld(flags) else { return }
         switch mode {
         case .constrainedResize(_, let startFrames, _, _, _, _, _):
@@ -1563,24 +1592,24 @@ final class DragProcessor {
     private func mouseUp(at location: CGPoint, flags: CGEventFlags) -> Bool {
         flushPostponedResize()
         switch mode {
-        case .constrainedResize(_, let startFrames, _, _, _, _, let work):
-            // Release inside empty space: expand into the highlighted zone.
+        case .constrainedResize(_, let startFrames, let neighborsByEdge, let alliesByEdge, _, _, _):
+            // Release inside empty space: snap every window on the line to
+            // the offered edge.
             if let target, let primary = startFrames[target.windowID], let expansion {
-                // The other edge of a corner drag stays where it was dragged.
-                let current = missedFrames[target.windowID]
-                    ?? layout.entries[target.windowID]?.frame ?? primary
-                let edge = expansion.edge
-                let delta = clampedResizeDelta(edge: edge, startFrames: startFrames,
-                                               neighbors: [], work: work,
-                                               raw: (ResizeGeometry.coordinate(expansion.void, edge)
-                                                     - ResizeGeometry.coordinate(primary, edge)).rounded())
-                let frame = ResizeGeometry.settingEdge(edge, of: current, to: ResizeGeometry.coordinate(primary, edge) + delta)
-                // A parked window counts where it is about to be put.
-                let others = layout.entries(on: layout.entries[target.windowID]?.screenID ?? 0)
-                    .filter { $0.windowID != target.windowID }
-                    .map { missedFrames[$0.windowID] ?? $0.frame }
-                if !ResizeGeometry.covers(frame, anyOf: others) {
-                    applyFrame(id: target.windowID, frame: frame)
+                for (id, start) in startFrames {
+                    var frame = start
+                    for edge in expansion.edges {
+                        let delta = ResizeGeometry.coordinate(expansion.frame, edge)
+                            - ResizeGeometry.coordinate(primary, edge)
+                        let near = id == target.windowID
+                            || (alliesByEdge[edge]?.contains(id) ?? false)
+                        let far = neighborsByEdge[edge]?.contains(id) ?? false
+                        if near || far {
+                            frame = ResizeGeometry.adjustedFrame(frame, edge: edge,
+                                                                 delta: delta, primary: near)
+                        }
+                    }
+                    applyFrame(id: id, frame: frame)
                 }
             }
             settleMissedFrames(clamping: Array(startFrames.keys))
@@ -1927,22 +1956,59 @@ final class DragProcessor {
 
     // MARK: Resize helpers
 
-    /// For each resized edge with no neighbouring tiled window, the uncovered
-    /// area beside it that the window can expand into on release. The window
-    /// being resized is left out: its live frame is not its registered one.
-    private func emptyResizeTargets(edges: [Edge], neighborsByEdge: [Edge: [CGWindowID]],
-                                    frame: CGRect) -> [Edge: CGRect] {
-        guard let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY)) else { return [:] }
-        let voids = Zones.voids(screenID: Geometry.screenNumber(of: screen),
-                                layout: layout,
-                                visible: Geometry.toCG(screen.visibleFrame),
-                                excluding: target?.windowID,
-                                settings: settings)
-        var targets: [Edge: CGRect] = [:]
+    /// For each resized free edge, the candidate edges the moving side can
+    /// snap to: every zone edge on that axis, the tile's own edge, and the
+    /// near edge of every other tile (one gap away). Overlapping candidates
+    /// are rejected when the frame is chosen.
+    private func resizeEdgesByEdge(edges: [Edge], neighborsByEdge: [Edge: [CGWindowID]],
+                                   frame: CGRect) -> [Edge: [CGFloat]] {
+        guard let target,
+              let screen = Geometry.screen(containing: CGPoint(x: frame.midX, y: frame.midY))
+        else { return [:] }
+        let screenID = Geometry.screenNumber(of: screen)
+        let work = workArea(around: frame)
+        let g = settings.gap
+        let zoneFrames = Zones.gridZones(work: work, gap: g) + [work]
+        let others = layout.entries(on: screenID).filter { $0.windowID != target.windowID }
+        var result: [Edge: [CGFloat]] = [:]
         for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
-            targets[edge] = ResizeGeometry.expansionTarget(edge: edge, frame: frame, voids: voids, gap: settings.gap)
+            var candidates: [CGFloat]
+            switch edge {
+            case .right:  candidates = zoneFrames.map(\.maxX)
+            case .left:   candidates = zoneFrames.map(\.minX)
+            case .bottom: candidates = zoneFrames.map(\.maxY)
+            case .top:    candidates = zoneFrames.map(\.minY)
+            }
+            candidates.append(ResizeGeometry.coordinate(frame, edge))
+            for other in others {
+                switch edge {
+                case .right:  candidates.append(other.frame.minX - g)
+                case .left:   candidates.append(other.frame.maxX + g)
+                case .bottom: candidates.append(other.frame.minY - g)
+                case .top:    candidates.append(other.frame.maxY + g)
+                }
+            }
+            switch edge {
+            case .right:
+                candidates = candidates.filter { $0 >= frame.minX + settings.minWindowWidth }
+            case .left:
+                candidates = candidates.filter { $0 <= frame.maxX - settings.minWindowWidth }
+            case .bottom:
+                candidates = candidates.filter { $0 >= frame.minY + settings.minWindowHeight }
+            case .top:
+                candidates = candidates.filter { $0 <= frame.maxY - settings.minWindowHeight }
+            }
+            let lo = edge.isHorizontal ? work.minX : work.minY
+            let hi = edge.isHorizontal ? work.maxX : work.maxY
+            candidates = candidates.filter { $0 >= lo - 0.5 && $0 <= hi + 0.5 }.sorted()
+            var unique: [CGFloat] = []
+            for candidate in candidates
+            where unique.last.map({ abs($0 - candidate) > 0.5 }) ?? true {
+                unique.append(candidate)
+            }
+            result[edge] = unique
         }
-        return targets
+        return result
     }
 
     /// Fallback for presses in gap seams or just outside frames: nearest
@@ -2192,6 +2258,7 @@ final class DragProcessor {
         previewWithheld = false
         lastDisplacementCheck = 0
         expansion = nil
+        resizeRequiresModifier = false
         candidate = nil
         mode = .idle
         hud.hide()
