@@ -5,7 +5,7 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.10.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.11.
 
 ## Install
 

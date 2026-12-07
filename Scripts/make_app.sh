@@ -36,8 +36,8 @@ cat > "$BUILD/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key>            <string>Snapping</string>
     <key>CFBundleDisplayName</key>     <string>Snapping</string>
     <key>CFBundlePackageType</key>     <string>APPL</string>
-    <key>CFBundleShortVersionString</key> <string>1.10</string>
-    <key>CFBundleVersion</key>         <string>11</string>
+    <key>CFBundleShortVersionString</key> <string>1.11</string>
+    <key>CFBundleVersion</key>         <string>12</string>
     <key>LSMinimumSystemVersion</key>  <string>13.0</string>
     <key>CFBundleIconFile</key>        <string>AppIcon</string>
     <key>LSUIElement</key>             <true/>
