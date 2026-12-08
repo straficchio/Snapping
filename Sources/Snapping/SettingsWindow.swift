@@ -130,6 +130,13 @@ final class SettingsWindow {
                tooltip: "Dragging a tiled window's edge without the drag modifier uses the same constrained resize as with it: shared grid lines move and a free edge snaps to the closest zone or tile edge. Off: tiled edges keep the window's native resize.",
                control: constrainTileResize)
 
+        let snapSharedResize = NSButton(checkboxWithTitle: "", target: self,
+                                        action: #selector(toggleSnapSharedResize(_:)))
+        snapSharedResize.state = settings.snapSharedResizeToZones ? .on : .off
+        addRow(grid, "Snap shared tile edges to zones",
+               tooltip: "While resizing two tiles that share an edge, snap that edge to the closest zone boundary instead of allowing any position in between. Off: the edge follows the drag, with the 10 pt magnet.",
+               control: snapSharedResize)
+
         // Shortcuts
         let snapAll = ShortcutRecorder()
         let bring = ShortcutRecorder()
@@ -373,6 +380,10 @@ final class SettingsWindow {
 
     @objc private func toggleConstrainTileResize(_ sender: NSButton) {
         settings.constrainTileResizeWithoutModifier = sender.state == .on
+    }
+
+    @objc private func toggleSnapSharedResize(_ sender: NSButton) {
+        settings.snapSharedResizeToZones = sender.state == .on
     }
 
 

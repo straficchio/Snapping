@@ -95,6 +95,7 @@ final class Settings {
         static let modifier = "dragModifier"
         static let strictModifier = "strictModifierMatching"
         static let constrainTileResize = "constrainTileResizeWithoutModifier"
+        static let snapSharedResize = "snapSharedResizeToZones"
         static let restore = "restoreFrameWhenUnsnapping"
         static let gap = "gap"
         static let enabled = "snappingEnabled"
@@ -115,6 +116,7 @@ final class Settings {
             Key.modifier: Int(DragModifier.defaultValue.flags.rawValue),
             Key.strictModifier: false,
             Key.constrainTileResize: true,
+            Key.snapSharedResize: true,
             Key.restore: true,
             Key.gap: 8.0,
             Key.enabled: true,
@@ -197,6 +199,13 @@ final class Settings {
     var constrainTileResizeWithoutModifier: Bool {
         get { defaults.bool(forKey: Key.constrainTileResize) }
         set { defaults.set(newValue, forKey: Key.constrainTileResize) }
+    }
+
+    /// Snap a shared edge between two tiles to the closest zone boundary
+    /// instead of allowing any position. On by default.
+    var snapSharedResizeToZones: Bool {
+        get { defaults.bool(forKey: Key.snapSharedResize) }
+        set { defaults.set(newValue, forKey: Key.snapSharedResize) }
     }
 
     /// Outer margin and inner gap between tiled windows, in points.

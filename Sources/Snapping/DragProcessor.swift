@@ -1334,10 +1334,14 @@ final class DragProcessor {
             if let primary = startFrames[target.windowID] {
                 let zones = Zones.gridZones(work: work, gap: settings.gap)
                 var magnetSnapped: Set<Edge> = []
-                for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
+                for edge in edges {
+                    let shared = !(neighborsByEdge[edge] ?? []).isEmpty
+                    guard !shared || settings.snapSharedResizeToZones else { continue }
                     let proposed = ResizeGeometry.coordinate(primary, edge) + (deltas[edge] ?? 0)
+                    let tolerance = shared ? CGFloat.greatestFiniteMagnitude
+                                           : settings.snapTolerance
                     guard let nearest = ResizeGeometry.magnetLine(
-                        edge: edge, proposed: proposed, zones: zones, tolerance: settings.snapTolerance
+                        edge: edge, proposed: proposed, zones: zones, tolerance: tolerance
                     ) else { continue }
                     magnetSnapped.insert(edge)
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
