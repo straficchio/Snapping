@@ -10,10 +10,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Private API Space cycling; nil when the symbols are unavailable.
     private lazy var spaceSwitcher: SpaceSwitcher? = {
         let switcher = SpaceSwitcher()
+        switcher?.onLanded = { [weak self] destination, movingWindow in
+            DispatchQueue.main.async {
+                self?.processor.spaceSwitchLanded(destination: destination,
+                                                  movingWindow: movingWindow)
+            }
+        }
         if switcher == nil { snapLog("Space cycling unavailable: private symbols missing") }
         return switcher
     }()
-    private lazy var spaceChooser = SpaceChooserController(spaceSwitcher: spaceSwitcher)
+    private lazy var spaceChooser: SpaceChooserController = {
+        let chooser = SpaceChooserController(spaceSwitcher: spaceSwitcher)
+        chooser.onEnd = { [weak self] in self?.processor.tryDockSync() }
+        return chooser
+    }()
+    /// Invisible window used to hand a switch to the Dock; nil if unavailable.
+    private lazy var spaceKeeper: SpaceKeeper? = {
+        let keeper = SpaceKeeper()
+        if let keeper {
+            snapLog("dock sync: keeper window #\(keeper.windowID)")
+        } else {
+            snapLog("dock sync: keeper unavailable; switches stay with the system")
+        }
+        return keeper
+    }()
     private lazy var spaceOverview: SpaceOverview? = {
         let overview = SpaceOverview()
         if overview == nil { snapLog("menu Space indicator unavailable: private symbols missing") }
@@ -43,6 +63,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+
+        // Create the keeper window now, so its number is stable, and let the
+        // processor ask it to repair the Dock after a switch.
+        _ = spaceKeeper
+        processor.dockRepair = { [weak self] space in
+            self?.spaceKeeper?.repair(space.raw) ?? false
+        }
 
         settingsWindow.shortcutsChanged = { [weak self] in
             self?.registerHotKeys()
@@ -249,6 +276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) { [weak self] _ in
             self?.processor.activeSpaceChanged()
             self?.updateSpaceIndicator()
+            // The Space being left keeps the window that was focused in it.
+            self?.processor.noteFocusedWindow()
         }
 
         // App switches (e.g. ⌘Tab) can cover or uncover tiled/centered windows.
@@ -257,6 +286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil, queue: .main
         ) { [weak self] _ in
             self?.processor.refreshWindowMarks()
+            self?.processor.noteFocusedWindow()
         }
     }
 

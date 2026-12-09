@@ -1074,6 +1074,12 @@ final class DragProcessor {
             let handled = mouseUp(at: location, flags: flags)
             spaceSwitchDragWindow = nil
             spaceSwitchDragPID = nil
+            // A click may have moved focus to another window of the same app,
+            // which sends no activation: remember it for the Space it is on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.noteFocusedWindow()
+            }
+            tryDockSync()
             return handled
         case .flagsChanged:
             feedModifierTap(flags: flags, capsLock: capsLockHeld)
@@ -1547,6 +1553,77 @@ final class DragProcessor {
                 self?.windows.bringToFront(pid: pid, windowID: windowID)
             }
         }
+    }
+
+    // MARK: Dock sync
+
+    /// A switch the display accepted but the Dock may not have adopted: the
+    /// Dock updates its own idea of the current desktop only for switches it
+    /// performs. Handing it a window from the new Space makes it resolve
+    /// "this application has windows here" and move there itself, which also
+    /// puts Mission Control and the swipe base back in step.
+    private var pendingDockSync: SpaceID?
+
+    /// Moves the invisible keeper window to a Space and activates, so the Dock
+    /// follows. Set by the app; nil when the keeper is unavailable.
+    var dockRepair: ((SpaceID) -> Bool)?
+
+    /// The window that was focused in each Space, so coming back to a Space
+    /// restores what the user was working on instead of an arbitrary window.
+    private var focusedWindowBySpace: [SpaceID: CGWindowID] = [:]
+
+    /// Remember the focused window against the Space it belongs to. Called on
+    /// app activation, after a click and when a switch lands, which is when the
+    /// window being left behind is still the focused one. Main queue only: it
+    /// reads the Accessibility API.
+    func noteFocusedWindow() {
+        guard spaceBridge.isAvailable,
+              let focused = windows.focusedWindow(),
+              let space = spaceBridge.space(for: focused.windowID)
+        else { return }
+        focusedWindowBySpace[space] = focused.windowID
+    }
+
+    /// Called by `SpaceSwitcher` once a switch was accepted. A carried window
+    /// is raised by the drag paths instead, so only plain switches land here.
+    func spaceSwitchLanded(destination: UInt64, movingWindow: CGWindowID?) {
+        // The Space just left keeps the window that was focused in it.
+        noteFocusedWindow()
+        guard movingWindow == nil else { return }
+        pendingDockSync = SpaceID(raw: destination)
+        tryDockSync()
+    }
+
+    /// Run the pending sync when nothing else owns the focus: not while the
+    /// chooser is switching on hover, and not while a window is being dragged.
+    func tryDockSync() {
+        guard let space = pendingDockSync else { return }
+        if spaceChooserIsOpen?() == true { return }
+        if CGEventSource.buttonState(.hidSystemState, button: .left) { return }
+        pendingDockSync = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.syncDock(on: space)
+        }
+    }
+
+    private func syncDock(on space: SpaceID) {
+        // The repair does not need a window in the Space: the keeper is one.
+        let repaired = dockRepair?(space) ?? false
+        guard spaceBridge.isAvailable else { return }
+        let onSpace = windows.snapshot().windows
+            .filter { spaceBridge.space(for: $0.windowID) == space }
+        let target = SpaceFocus.target(
+            onSpace: onSpace,
+            remembered: focusedWindowBySpace[space],
+            frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        guard let target else {
+            snapLog("dock sync: no window on \(space) "
+                    + "(repair \(repaired)); leaving the Dock as it was")
+            return
+        }
+        windows.bringToFront(pid: target.pid, windowID: target.windowID)
+        snapLog("dock sync: raised window #\(target.windowID) of \(target.ownerName) "
+                + "on \(space) (repair \(repaired))")
     }
 
     /// The drag modifier: the F18 state when Caps Lock is the modifier, the
