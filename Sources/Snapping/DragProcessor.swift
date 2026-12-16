@@ -1074,6 +1074,12 @@ final class DragProcessor {
             let handled = mouseUp(at: location, flags: flags)
             spaceSwitchDragWindow = nil
             spaceSwitchDragPID = nil
+            // A click may have moved focus to another window of the same app,
+            // which sends no activation: remember it for the Space it is on.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.noteFocusedWindow()
+            }
+            tryRestoreSpaceFocus()
             return handled
         case .flagsChanged:
             feedModifierTap(flags: flags, capsLock: capsLockHeld)
@@ -1334,10 +1340,14 @@ final class DragProcessor {
             if let primary = startFrames[target.windowID] {
                 let zones = Zones.gridZones(work: work, gap: settings.gap)
                 var magnetSnapped: Set<Edge> = []
-                for edge in edges where (neighborsByEdge[edge] ?? []).isEmpty {
+                for edge in edges {
+                    let shared = !(neighborsByEdge[edge] ?? []).isEmpty
+                    guard !shared || settings.snapSharedResizeToZones else { continue }
                     let proposed = ResizeGeometry.coordinate(primary, edge) + (deltas[edge] ?? 0)
+                    let tolerance = shared ? CGFloat.greatestFiniteMagnitude
+                                           : settings.snapTolerance
                     guard let nearest = ResizeGeometry.magnetLine(
-                        edge: edge, proposed: proposed, zones: zones, tolerance: settings.snapTolerance
+                        edge: edge, proposed: proposed, zones: zones, tolerance: tolerance
                     ) else { continue }
                     magnetSnapped.insert(edge)
                     deltas[edge] = clampedResizeDelta(edge: edge, startFrames: startFrames,
@@ -1543,6 +1553,79 @@ final class DragProcessor {
                 self?.windows.bringToFront(pid: pid, windowID: windowID)
             }
         }
+    }
+
+    // MARK: Space focus restore
+
+    /// A switch accepted by the display: WindowManager reports every Space
+    /// change to the Dock as a `becameCurrent` delta, so the Dock's own model
+    /// follows without being activated or handed a window. This pending work
+    /// only restores the window the user was focused on in the destination.
+    private var pendingSpaceFocus: SpaceID?
+
+    /// Invalidates a delayed focus restore when another switch lands first.
+    private var spaceFocusGeneration = 0
+
+    /// The window that was focused in each Space, so coming back to a Space
+    /// restores what the user was working on instead of an arbitrary window.
+    private var focusedWindowBySpace: [SpaceID: CGWindowID] = [:]
+
+    /// Remember the focused window against the Space it belongs to. Called on
+    /// app activation, after a click and when a switch lands, which is when the
+    /// window being left behind is still the focused one. Main queue only: it
+    /// reads the Accessibility API.
+    func noteFocusedWindow() {
+        guard spaceBridge.isAvailable,
+              let focused = windows.focusedWindow(),
+              let space = spaceBridge.space(for: focused.windowID)
+        else { return }
+        focusedWindowBySpace[space] = focused.windowID
+    }
+
+    /// Called by `SpaceSwitcher` once a switch was accepted. A carried window
+    /// is raised by the drag paths instead, so only plain switches land here.
+    func spaceSwitchLanded(destination: UInt64, movingWindow: CGWindowID?) {
+        // The Space just left keeps the window that was focused in it.
+        noteFocusedWindow()
+        spaceFocusGeneration &+= 1
+        guard movingWindow == nil else {
+            pendingSpaceFocus = nil
+            return
+        }
+        pendingSpaceFocus = SpaceID(raw: destination)
+        tryRestoreSpaceFocus()
+    }
+
+    /// Run the pending focus restore when nothing else owns the focus: not
+    /// while the chooser is switching on hover, and not while a window is
+    /// being dragged.
+    func tryRestoreSpaceFocus() {
+        guard let space = pendingSpaceFocus else { return }
+        if spaceChooserIsOpen?() == true { return }
+        if CGEventSource.buttonState(.hidSystemState, button: .left) { return }
+        pendingSpaceFocus = nil
+        let generation = spaceFocusGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self, self.spaceFocusGeneration == generation else { return }
+            self.restoreFocus(on: space)
+        }
+    }
+
+    private func restoreFocus(on space: SpaceID) {
+        guard spaceBridge.isAvailable else { return }
+        let onSpace = windows.snapshot().windows
+            .filter { spaceBridge.space(for: $0.windowID) == space }
+        let target = SpaceFocus.target(
+            onSpace: onSpace,
+            remembered: focusedWindowBySpace[space],
+            frontPID: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+        guard let target else {
+            snapLog("space focus: no window on \(space)")
+            return
+        }
+        windows.bringToFront(pid: target.pid, windowID: target.windowID)
+        snapLog("space focus: raised window #\(target.windowID) of \(target.ownerName) "
+                + "on \(space)")
     }
 
     /// The drag modifier: the F18 state when Caps Lock is the modifier, the

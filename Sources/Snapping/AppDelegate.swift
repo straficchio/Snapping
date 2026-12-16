@@ -10,10 +10,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Private API Space cycling; nil when the symbols are unavailable.
     private lazy var spaceSwitcher: SpaceSwitcher? = {
         let switcher = SpaceSwitcher()
+        switcher?.onLanded = { [weak self] destination, movingWindow in
+            DispatchQueue.main.async {
+                self?.processor.spaceSwitchLanded(destination: destination,
+                                                  movingWindow: movingWindow)
+            }
+        }
         if switcher == nil { snapLog("Space cycling unavailable: private symbols missing") }
         return switcher
     }()
-    private lazy var spaceChooser = SpaceChooserController(spaceSwitcher: spaceSwitcher)
+    private lazy var spaceChooser: SpaceChooserController = {
+        let chooser = SpaceChooserController(spaceSwitcher: spaceSwitcher)
+        chooser.onEnd = { [weak self] in self?.processor.tryRestoreSpaceFocus() }
+        return chooser
+    }()
     private lazy var spaceOverview: SpaceOverview? = {
         let overview = SpaceOverview()
         if overview == nil { snapLog("menu Space indicator unavailable: private symbols missing") }
@@ -249,6 +259,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) { [weak self] _ in
             self?.processor.activeSpaceChanged()
             self?.updateSpaceIndicator()
+            // The Space being left keeps the window that was focused in it.
+            self?.processor.noteFocusedWindow()
         }
 
         // App switches (e.g. ⌘Tab) can cover or uncover tiled/centered windows.
@@ -257,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil, queue: .main
         ) { [weak self] _ in
             self?.processor.refreshWindowMarks()
+            self?.processor.noteFocusedWindow()
         }
     }
 

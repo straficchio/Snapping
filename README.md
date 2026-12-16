@@ -5,7 +5,7 @@ combination of your choice while dragging any window: a translucent preview
 shows the region the window will snap to, updating live as you drag. Release
 to snap.
 
-Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.10.
+Requires macOS 13+. Lives in the menu bar and shows the desktops as small squares. Version 1.11.
 
 ## Install
 
@@ -76,7 +76,9 @@ resizing of managed windows does not.
   minimum sizes. Releasing the modifier mid-drag reverts the resize. Without
   the modifier this only happens while **Constrain tile resize without
   modifier** is on (the default); pressing the seam between two tiles then
-  starts the same resize, and every tile along the line follows.
+  starts the same resize, and every tile along the line follows. With **Snap
+  shared tile edges to zones** (default on), the shared edge snaps to the
+  closest zone boundary instead of allowing any position in between.
 - **Void resize**: drag a tiled edge with no neighbour. With **Constrain tile
   resize without modifier** on, this also works without the modifier, growing
   or shrinking. As soon as the side moves, Snapping offers the closest zone
@@ -250,6 +252,7 @@ Settings options, each with a tooltip:
 - Show Spaces in Menu bar: Icon, Only active or All spaces;
 - drag modifier and strict modifier matching;
 - constrain tile resize without modifier (on by default);
+- snap shared tile edges to zones (on by default);
 - restore size when dragging away;
 - restore tiles when displays return;
 - mark managed windows: Off, Only tiles or Tiles and center;

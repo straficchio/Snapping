@@ -191,6 +191,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(settings.modifier, .defaultValue)
         XCTAssertFalse(settings.strictModifierMatching)
         XCTAssertTrue(settings.constrainTileResizeWithoutModifier)
+        XCTAssertTrue(settings.snapSharedResizeToZones)
         XCTAssertTrue(settings.restoreOnUnsnap)
         XCTAssertEqual(settings.gap, 8)
         XCTAssertTrue(settings.snappingEnabled)
@@ -340,6 +341,14 @@ final class SettingsTests: XCTestCase {
     func testUnknownModifierFallsBackToTheDefault() {
         defaults.set("hyper", forKey: "dragModifier")
         XCTAssertEqual(settings.modifier, .defaultValue)
+    }
+
+    func testSnapSharedResizeToZonesRoundTrip() {
+        XCTAssertTrue(settings.snapSharedResizeToZones)
+        settings.snapSharedResizeToZones = false
+        XCTAssertFalse(settings.snapSharedResizeToZones)
+        settings.snapSharedResizeToZones = true
+        XCTAssertTrue(settings.snapSharedResizeToZones)
     }
 
     func testConstrainTileResizeWithoutModifierRoundTrip() {

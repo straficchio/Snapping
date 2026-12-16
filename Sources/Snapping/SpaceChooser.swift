@@ -28,6 +28,10 @@ final class SpaceChooserController {
     private var showWorkItem: DispatchWorkItem?
     private(set) var isOpen = false
 
+    /// Called after the chooser closed, so a switch made while it was open can
+    /// finish what it deferred.
+    var onEnd: (() -> Void)?
+
     init(spaceSwitcher: SpaceSwitcher?) {
         self.spaceSwitcher = spaceSwitcher
     }
@@ -70,6 +74,7 @@ final class SpaceChooserController {
         displayScreen = nil
         movingWindowID = nil
         movingPID = nil
+        onEnd?()
     }
 
     /// Called when the mouse button of a dragged window is released while the

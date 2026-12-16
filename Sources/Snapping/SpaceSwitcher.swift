@@ -56,6 +56,12 @@ final class SpaceSwitcher {
         let isDesktop: Bool
     }
 
+    /// Called once the display accepted the switch: the destination Space and
+    /// the window carried across, if any. The Dock may still be on the old
+    /// desktop, because it only updates its own model for switches it performs;
+    /// the app uses this to hand it a window from the new Space.
+    var onLanded: ((UInt64, CGWindowID?) -> Void)?
+
     /// Move to the next desktop on the display under the pointer, wrapping and
     /// skipping full-screen/tile Spaces, including the one that is current.
     @discardableResult
@@ -92,6 +98,7 @@ final class SpaceSwitcher {
             let result = setCurrentSpace?(connection, display.uuid as CFString, destination) ?? -1
             snapLog("space switch: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
                     + "(direct \(result))")
+            if result == 0 { onLanded?(destination, movingWindow) }
             return result == 0
         }
         var others = display.slots
@@ -127,7 +134,9 @@ final class SpaceSwitcher {
         }
         snapLog("space switch: \(display.current ?? 0) -> \(destination) on \(display.uuid) "
                 + "(show \(shown), current \(madeCurrent), move \(moved), hide \(hidden))")
-        return shown && madeCurrent && hidden
+        let landed = shown && madeCurrent && hidden
+        if landed { onLanded?(destination, movingWindow) }
+        return landed
     }
 
     /// Index in `slots` of the next desktop after `current`, wrapping. A
